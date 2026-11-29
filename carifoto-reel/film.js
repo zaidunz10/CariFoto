@@ -222,16 +222,16 @@ export function build(userWords) {
   T.litExif     = W(9, 'jam');                  // 56.44
   T.panWaBtn    = W(10, 'kirim');               // 60.20
   T.closeModal  = 61.55;
-  T.tapPilih    = W(12, 'pilih');               // 64.96
-  T.check1      = W(13, 'centang');             // 67.18
-  T.check2      = W(13, 'terbaikmu,');          // 68.02
-  T.tapKirimWa  = W(13, 'kirim');               // 69.20
+  T.tapPilih    = W(11, 'pilih');               // 64.96
+  T.check1      = W(12, 'centang');             // 67.18
+  T.check2      = W(12, 'terbaikmu,');          // 68.02
+  T.tapKirimWa  = W(12, 'kirim');               // 69.20
   T.dialogOpen  = 70.35;
-  T.tapBukaWa   = W(14, 'diarahkan');           // 71.98
+  T.tapBukaWa   = W(13, 'diarahkan');           // 71.98
   T.wipe3       = 72.10;                        // wipes directly into WhatsApp on "chat WhatsApp"
   T.waIn        = 72.75;
-  T.waSend      = W(16, 'kirim');               // 77.42
-  T.waReply     = W(16, 'HD');                  // 79.12
+  T.waSend      = W(15, 'kirim');               // 77.42
+  T.waReply     = W(15, 'HD');                  // 79.12
   T.wipeEnd     = 81.10;                        // right after "dikirimkan." (80.90)
   T.endCard     = 81.45;
   T.sloganShow  = 85.75;                        // right after ".tikapp." (86.20), holds 4.25s to 90.00!
@@ -289,8 +289,8 @@ export function build(userWords) {
   cam(T.check1 - 0.6, 0.65, [540, 900, 1.06], 'eio');
   cam(T.tapKirimWa - 0.3, 0.5, [510, 420, 1.16], 'eio');
   cam(T.dialogOpen, 0.5, [540, 840, 1.12], 'eio');
-  cam(T.waIn, 0.6, [540, 960, 1.02], 'eio');
-  cam(T.waSend - 0.2, 0.6, [540, 990, 1.04], 'eio');
+  cam(T.waIn, 0.6, [540, 1070, 1.04], 'eio');
+  cam(T.waSend - 0.2, 0.6, [540, 1010, 1.04], 'eio');
   cam(T.wipeEnd, 0.6, [540, 960, 1.0], 'eo');
 
   // ───────── Mascot Lenso Choreography

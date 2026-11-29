@@ -52,9 +52,15 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
       };
     }
 
+    const sortNatural = (a: DriveItem, b: DriveItem) =>
+      a.name.localeCompare(b.name, "id", {
+        numeric: true,
+        sensitivity: "base",
+      });
+
     return {
-      folders: json.folders || [],
-      photos: json.photos || [],
+      folders: (json.folders || []).sort(sortNatural),
+      photos: (json.photos || []).sort(sortNatural),
       error: null,
     };
   } catch (err) {

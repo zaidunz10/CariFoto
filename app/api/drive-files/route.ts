@@ -87,13 +87,23 @@ export async function GET(request: NextRequest) {
       pageToken = json.nextPageToken;
     }
 
-    const folders = allFiles
+   const folders = allFiles
       .filter((item) => item.mimeType === "application/vnd.google-apps.folder")
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
 
     const photos = allFiles
       .filter((item) => item.mimeType.startsWith("image/"))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
 
     return NextResponse.json(
       {

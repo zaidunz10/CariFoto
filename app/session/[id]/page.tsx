@@ -224,11 +224,21 @@ function SessionDetailContent() {
 
       const subfolders = files
         .filter((f) => f.mimeType === "application/vnd.google-apps.folder")
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, "id", {
+            numeric: true,
+            sensitivity: "base",
+          }),
+        );
 
       const images = files
         .filter((f) => f.mimeType.startsWith("image/"))
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, "id", {
+            numeric: true,
+            sensitivity: "base",
+          }),
+        );
 
       setDriveFolders(subfolders);
       setDrivePhotos(images);
