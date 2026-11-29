@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import BottomNav from "@/components/BottomNav";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import WhatsAppIcon from "@/img/whatsapp.png";
@@ -34,6 +34,33 @@ export default function HomeClient({
   const [pendingWhatsAppUrl, setPendingWhatsAppUrl] = useState<string | null>(
     null,
   );
+  const [activeUserId, setActiveUserId] = useState<string | null>(null);
+  const [activeUserEmail, setActiveUserEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+
+    let isMounted = true;
+
+    supabase.auth.getUser().then(({ data }) => {
+      if (!isMounted) return;
+      setActiveUserId(data.user?.id || null);
+      setActiveUserEmail(data.user?.email?.toLowerCase() || null);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, authSession) => {
+        if (!isMounted) return;
+        setActiveUserId(authSession?.user.id || null);
+        setActiveUserEmail(authSession?.user.email?.toLowerCase() || null);
+      },
+    );
+
+    return () => {
+      isMounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
 
   const shouldShowSessions = Boolean(
     isSearchTriggered ||
@@ -107,7 +134,7 @@ export default function HomeClient({
     if (sessions.length === 0) return [];
     const locNeedle = selectedLocation.toLowerCase();
 
-    return sessions.filter((s) => {
+    const filtered = sessions.filter((s) => {
       const matchLoc =
         !selectedLocation ||
         s.location?.trim().toLowerCase().includes(locNeedle);
@@ -115,7 +142,43 @@ export default function HomeClient({
         !selectedDate || s.session_date?.substring(0, 10) === selectedDate;
       return matchLoc && matchDate;
     });
-  }, [sessions, selectedLocation, selectedDate]);
+
+    if (!selectedDate) {
+      return filtered;
+    }
+
+    const getPinnedAccountRank = (session: Session) => {
+      const photographerId = session.photographer_id?.trim().toLowerCase();
+
+      const matchesAccount = (email: string) =>
+        photographerId === email ||
+        (activeUserEmail === email &&
+          Boolean(activeUserId && photographerId === activeUserId.toLowerCase()));
+
+      if (matchesAccount("zdnsyh10@gmail.com")) return 1;
+      if (matchesAccount("zindantaqiyanew@gmail.com")) return 2;
+      return 0;
+    };
+
+    return [...filtered].sort((a, b) => {
+      const aRank = getPinnedAccountRank(a);
+      const bRank = getPinnedAccountRank(b);
+
+      if (aRank !== bRank) {
+        if (aRank === 0) return 1;
+        if (bRank === 0) return -1;
+        return aRank - bRank;
+      }
+
+      return 0;
+    });
+  }, [
+    sessions,
+    selectedLocation,
+    selectedDate,
+    activeUserId,
+    activeUserEmail,
+  ]);
 
   return (
     <main className="min-h-screen w-full bg-[#100E17] px-4 py-6 pb-28 text-white sm:px-8 lg:px-12">

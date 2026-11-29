@@ -1,0 +1,75 @@
+1
+00:00:00,450 --> 00:00:03,200
+Siapa nih yang habis pulang Sunmori atau riding,
+
+2
+00:00:03,200 --> 00:00:06,950
+tapi malah pusing nyari foto kerennya karena lupa nama akun fotografernya?
+
+3
+00:00:06,950 --> 00:00:10,300
+Tenang! Sekarang nggak perlu bingung lagi,
+
+4
+00:00:10,300 --> 00:00:14,566
+karena sudah ada CariFoto di cari-foto.vercel.app!
+
+5
+00:00:14,950 --> 00:00:19,550
+Cara pakainya gampang banget! Pertama, buka situsnya,
+
+6
+00:00:19,550 --> 00:00:23,450
+lalu pilih lokasi atau event riding kamu, misalnya di Ciwidey.
+
+7
+00:00:23,450 --> 00:00:26,200
+Setelah itu, pilih tanggal hunting-nya.
+
+8
+00:00:26,200 --> 00:00:31,968
+Semua folder sesi fotografer di lokasi dan tanggal tersebut bakal langsung muncul.
+
+9
+00:00:32,450 --> 00:00:37,350
+Klik salah satu folder fotografernya, lalu pakai fitur Cari Foto di atas.
+
+10
+00:00:37,350 --> 00:00:43,804
+Filter jenis kendaraan, misalnya pilih motor Aerox, lalu tekan Cari Foto.
+
+11
+00:00:43,950 --> 00:00:49,050
+Dalam sekejap! Semua foto motor Aerox di sesi itu langsung terkumpul rapi,
+
+12
+00:00:49,050 --> 00:00:53,350
+lengkap dengan detail warna motor, warna jaket, dan jam fotonya.
+
+13
+00:00:53,350 --> 00:00:56,900
+Kalau mau tebus satu foto, tinggal klik tombol Kirim ke WhatsApp.
+
+14
+00:00:56,900 --> 00:01:01,250
+Kalau fotomu banyak, klik Pilih Banyak di pojok kiri atas,
+
+15
+00:01:01,250 --> 00:01:04,750
+centang semua foto terbaikmu, lalu tekan Kirim WA!
+
+16
+00:01:04,750 --> 00:01:10,550
+Otomatis diarahkan ke chat WhatsApp fotografer dengan format pesanan & kode file rapi.
+
+17
+00:01:10,550 --> 00:01:14,928
+Tinggal kirim pesannya, dan tunggu foto HD tanpa watermark dikirimkan.
+
+18
+00:01:15,450 --> 00:01:20,250
+Yuk, cobain sekarang di cari-foto.vercel.app!
+
+19
+00:01:20,250 --> 00:01:23,268
+Dengan CariFoto, cari motor lebih mudah.

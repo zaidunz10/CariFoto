@@ -1,0 +1,16 @@
+CariFoto 9:16 Reels Promo — Credits & Licences
+
+User-Owned Assets:
+- CariFoto brand name, UI design, logo (assets/carifoto-logo.jpg), Sunmori Aerox riding photographs extracted from user-provided footage (assets/photos/aerox_*.png), and user-provided Indonesian voiceover recording (assets/user_voice.wav).
+
+Speech Transcription & Word Alignment:
+- faster-whisper (MIT).
+
+Sampled Instruments (via Lemo-Opuscar core/audio/sampler.py):
+- Drums: "MuldjordKit" by Lars Muldjord (drumgizmo.org), FreePats version, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Samples (CC0): FreePats project (freepats.zenvoid.org), Karoryfer Samples / sfzinstruments, VS Chamber Orchestra: Community Edition (Versilian Studios), Versilian Community Sample Library (Versilian Studios)
+
+Fonts (SIL Open Font License 1.1):
+- Inter (https://github.com/google/fonts/tree/main/ofl/inter)
+- Plus Jakarta Sans (https://github.com/google/fonts/tree/main/ofl/plusjakartasans)
+- JetBrains Mono (https://github.com/JetBrains/JetBrainsMono)

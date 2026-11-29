@@ -1,0 +1,151 @@
+[
+  {
+    "id": "v01",
+    "text": "Siapa nih yang habis pulang {Sunmori} atau riding,",
+    "say": "Siapa nih yang habis pulang Sunmori atau riding?",
+    "rate": "+10%",
+    "pitch": "+2Hz",
+    "asr": "Siapa nih yang habis pulang semori atau riding?"
+  },
+  {
+    "id": "v02",
+    "text": "tapi malah pusing nyari foto kerennya karena lupa {nama akun fotografernya}?",
+    "say": "tapi malah pusing nyari foto kerennya karena lupa nama akun fotografernya?",
+    "rate": "+12%",
+    "pitch": "+1Hz",
+    "asr": "Tapi malah pusing nyari fotokrennya karena lupa nama akun fotografernya?"
+  },
+  {
+    "id": "v03",
+    "text": "{Tenang!} Sekarang nggak perlu bingung lagi,",
+    "say": "Tenang! Sekarang nggak perlu bingung lagi,",
+    "rate": "+10%",
+    "pitch": "+2Hz",
+    "asr": "Tenang. Sekarang gak perlu bingung lagi."
+  },
+  {
+    "id": "v04",
+    "text": "karena sudah ada {CariFoto} di cari-foto.vercel.app!",
+    "say": "karena sudah ada Cari Foto, di cari strip foto titik versel titik ep!",
+    "rate": "+8%",
+    "pitch": "+2Hz",
+    "asr": "Karena sudah ada cari foto, dicari strip foto titik versial titik app."
+  },
+  {
+    "id": "v05",
+    "text": "Cara pakainya gampang banget! Pertama, {buka situsnya},",
+    "say": "Cara pakainya gampang banget! Pertama, buka situsnya,",
+    "rate": "+12%",
+    "pitch": "+1Hz",
+    "asr": "Cara pakaianya gampang banget. Pertama buka situsnya."
+  },
+  {
+    "id": "v06",
+    "text": "lalu pilih lokasi atau event riding kamu, misalnya di {Ciwidey}.",
+    "say": "lalu pilih lokasi atau event riding kamu, misalnya di Ciwidey.",
+    "rate": "+12%",
+    "pitch": "+1Hz",
+    "asr": "Lalu pilih lokasi atau event riding kamu, misalnya di QwD."
+  },
+  {
+    "id": "v07",
+    "text": "Setelah itu, pilih {tanggal hunting-nya}.",
+    "say": "Setelah itu, pilih tanggal huntingnya.",
+    "rate": "+10%",
+    "pitch": "+1Hz",
+    "asr": "Setelah itu, pilih tanggal huntinya."
+  },
+  {
+    "id": "v08",
+    "text": "Semua {folder sesi fotografer} di lokasi dan tanggal tersebut bakal langsung muncul.",
+    "say": "Nanti, semua folder sesi dari fotografer yang motret di lokasi dan tanggal tersebut bakal langsung muncul.",
+    "rate": "+14%",
+    "pitch": "+0Hz",
+    "asr": "Nanti, semua folder sesi dari fotografer yang mau track di lokasi dan tanggal tersebut bakal langsung muncul."
+  },
+  {
+    "id": "v09",
+    "text": "Klik salah satu folder fotografernya, lalu pakai fitur {Cari Foto} di atas.",
+    "say": "Tinggal klik salah satu folder fotografernya, lalu pakai fitur Cari Foto di bagian atas.",
+    "rate": "+12%",
+    "pitch": "+1Hz",
+    "asr": "Tinggal klik salah satu folder fotografernya, lalu pakai fitur cari foto di bagian atas."
+  },
+  {
+    "id": "v10",
+    "text": "Filter jenis kendaraan, misalnya pilih motor {Aerox}, lalu tekan Cari Foto.",
+    "say": "Di sini kamu bisa filter pencarian berdasarkan jenis kendaraan, misalnya pilih motor Aerox, lalu tekan Cari Foto.",
+    "rate": "+14%",
+    "pitch": "+1Hz",
+    "asr": "Di sini kamu bisa filter pencarian berdasarkan jenis kendaraan, misalnya pilih motor air ox, lalu tekan cari foto."
+  },
+  {
+    "id": "v11",
+    "text": "Dalam sekejap! Semua foto {motor Aerox} di sesi itu langsung terkumpul rapi,",
+    "say": "Dalam sekejap! Semua foto motor Aerox di sesi itu langsung terkumpul rapi,",
+    "rate": "+12%",
+    "pitch": "+3Hz",
+    "asr": "Dalam sekejap, semua fotomotor aeroks di sesi itu langsung terkumpul rapi."
+  },
+  {
+    "id": "v12",
+    "text": "lengkap dengan detail {warna motor}, {warna jaket}, dan {jam fotonya}.",
+    "say": "lengkap dengan detail warna motor, warna jaket, dan jam fotonya.",
+    "rate": "+10%",
+    "pitch": "+1Hz"
+  },
+  {
+    "id": "v13",
+    "text": "Kalau mau tebus satu foto, tinggal klik tombol {Kirim ke WhatsApp}.",
+    "say": "Kalau mau tebus satu foto, tinggal klik tombol Kirim ke Watsap.",
+    "rate": "+12%",
+    "pitch": "+1Hz"
+  },
+  {
+    "id": "v14",
+    "text": "Kalau fotomu banyak, klik {Pilih Banyak} di pojok kiri atas,",
+    "say": "Tapi kalau fotomu ada banyak, cukup klik tombol Pilih Banyak di pojok kiri atas,",
+    "rate": "+12%",
+    "pitch": "+1Hz",
+    "asr": "Tapi kalau foto mau ada banyak, cukup klik tombol pilih banyak di pojok kiri atas."
+  },
+  {
+    "id": "v15",
+    "text": "centang semua foto terbaikmu, lalu tekan {Kirim WA}!",
+    "say": "centang semua foto terbaikmu, lalu tekan Kirim We A!",
+    "rate": "+12%",
+    "pitch": "+2Hz",
+    "asr": "Cantang semua foto terbaikmu, lalu tekan kirim WiA."
+  },
+  {
+    "id": "v16",
+    "text": "Otomatis diarahkan ke {chat WhatsApp fotografer} dengan format pesanan & kode file rapi.",
+    "say": "Otomatis kamu bakal diarahkan ke chat Watsap fotografernya dengan format pesanan dan kode file foto yang sudah terisi rapi.",
+    "rate": "+14%",
+    "pitch": "+1Hz",
+    "asr": "Otomatis kamu bakal diarahkan kecet WhatsApp fotografernya dengan format pesanan dan kode file foto yang sudah terisirapi."
+  },
+  {
+    "id": "v17",
+    "text": "Tinggal kirim pesannya, dan tunggu foto {HD tanpa watermark} dikirimkan.",
+    "say": "Tinggal kirim pesannya, dan tunggu foto Ha-De tanpa watermark dikirimkan.",
+    "rate": "+10%",
+    "pitch": "+1Hz"
+  },
+  {
+    "id": "v18",
+    "text": "Yuk, cobain sekarang di {cari-foto.vercel.app}!",
+    "say": "Yuk, cobain sekarang di cari strip foto, titik versel, titik ep.",
+    "rate": "+6%",
+    "pitch": "+2Hz",
+    "asr": "Yuk, cobain sekarang di cari strip foto, titik versel, titik app."
+  },
+  {
+    "id": "v19",
+    "text": "Dengan {CariFoto}, cari motor lebih mudah.",
+    "say": "Dengan Cari Foto, cari motor lebih mudah.",
+    "rate": "+4%",
+    "pitch": "+1Hz",
+    "asr": "Dengan cari foto, cari motor lebih mudah."
+  }
+]
