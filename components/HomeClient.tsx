@@ -100,8 +100,7 @@ export default function HomeClient({
       setIsRefreshing(false);
     }
   }
-
-  // Deduplikasi lokasi secara case-insensitive
+  // Deduplikasi lokasi secara case-insensitive & sematkan Ciwidey di awal
   const availableLocations = useMemo(() => {
     const map = new Map<string, string>();
     for (const s of sessions) {
@@ -109,11 +108,21 @@ export default function HomeClient({
       if (!trimmed) continue;
       const key = trimmed.toLowerCase();
       const existing = map.get(key);
-      if (!existing || (existing === existing.toLowerCase() && trimmed !== trimmed.toLowerCase())) {
+      if (
+        !existing ||
+        (existing === existing.toLowerCase() && trimmed !== trimmed.toLowerCase())
+      ) {
         map.set(key, trimmed);
       }
     }
-    return Array.from(map.values());
+
+    return Array.from(map.values()).sort((a, b) => {
+      const aPinned = a.toLowerCase().includes("ciwidey");
+      const bPinned = b.toLowerCase().includes("ciwidey");
+      if (aPinned && !bPinned) return -1;
+      if (!aPinned && bPinned) return 1;
+      return 0;
+    });
   }, [sessions]);
 
   // Tanggal unik untuk lokasi yang dipilih, urut terbaru dulu
@@ -130,6 +139,7 @@ export default function HomeClient({
   }, [sessions, selectedLocation]);
 
   // Sesi terfilter
+ // Sesi terfilter + sematkan Ciwidey & akun prioritas di atas
   const visibleSessions = useMemo(() => {
     if (sessions.length === 0) return [];
     const locNeedle = selectedLocation.toLowerCase();
@@ -143,17 +153,15 @@ export default function HomeClient({
       return matchLoc && matchDate;
     });
 
-    if (!selectedDate) {
-      return filtered;
-    }
-
     const getPinnedAccountRank = (session: Session) => {
       const photographerId = session.photographer_id?.trim().toLowerCase();
 
       const matchesAccount = (email: string) =>
         photographerId === email ||
         (activeUserEmail === email &&
-          Boolean(activeUserId && photographerId === activeUserId.toLowerCase()));
+          Boolean(
+            activeUserId && photographerId === activeUserId.toLowerCase(),
+          ));
 
       if (matchesAccount("zdnsyh10@gmail.com")) return 1;
       if (matchesAccount("zindantaqiyanew@gmail.com")) return 2;
@@ -161,13 +169,22 @@ export default function HomeClient({
     };
 
     return [...filtered].sort((a, b) => {
-      const aRank = getPinnedAccountRank(a);
-      const bRank = getPinnedAccountRank(b);
+      const aIsCiwidey = a.location?.trim().toLowerCase().includes("ciwidey") ?? false;
+      const bIsCiwidey = b.location?.trim().toLowerCase().includes("ciwidey") ?? false;
 
-      if (aRank !== bRank) {
-        if (aRank === 0) return 1;
-        if (bRank === 0) return -1;
-        return aRank - bRank;
+      if (aIsCiwidey !== bIsCiwidey) {
+        return aIsCiwidey ? -1 : 1;
+      }
+
+      if (selectedDate) {
+        const aRank = getPinnedAccountRank(a);
+        const bRank = getPinnedAccountRank(b);
+
+        if (aRank !== bRank) {
+          if (aRank === 0) return 1;
+          if (bRank === 0) return -1;
+          return aRank - bRank;
+        }
       }
 
       return 0;
