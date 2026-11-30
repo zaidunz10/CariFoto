@@ -1,14 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  collectUniqueFilterOptions,
   extractFolderId,
+  filterAndRankPhotos,
+  getBikeModelMatchScore,
+  getCandidateMatchScore,
+  getModelFamilySearchTerms,
   getPhotoImageUrl,
   getPlateMatchScore,
   matchesPlateQuery,
   parseTimeToMinutes,
+  resolveCanonicalSelectValue,
   sanitizeDownloadFilename,
   sanitizePlateSearchInput,
+  splitCandidateValues,
+  withActiveSelectOption,
 } from "../lib/drive";
+import {
+  buildSupabaseScanOrFilter,
+  parseAndNormalizeVehicleScanResponse,
+  rankGlobalPhotosByScan,
+  rankPhotosByScan,
+  scorePhotoAgainstScan,
+} from "../lib/vehicle-scan";
+import {
+  buildAndroidChromeIntentUrl,
+  buildDriveDownloadUrl,
+  detectInAppBrowser,
+} from "../lib/client-download";
 import {
   buildWhatsAppMessage,
   formatSessionDayDate,
@@ -102,4 +122,394 @@ test("whatsapp helpers normalize Indonesian numbers and build order message", ()
   assert.ok(msg.includes("Ciwidey"));
   assert.ok(msg.includes("07:00"));
   assert.ok(msg.includes("IMG_1473.JPG"));
+});
+
+test("slash-separated AI candidates split, populate dropdowns, and rank 100% matches first", () => {
+  assert.deepEqual(splitCandidateValues(" ADV / Vario / adv "), [
+    "ADV",
+    "Vario",
+  ]);
+  assert.deepEqual(splitCandidateValues(null), []);
+
+  assert.deepEqual(
+    collectUniqueFilterOptions(["adv/vario", "Vario", "PCX/ADV", null]),
+    ["ADV", "PCX", "Vario"],
+  );
+
+  assert.equal(getCandidateMatchScore("Vario", "vario"), 0);
+  assert.equal(getCandidateMatchScore("Vario/ADV", "Vario"), 1);
+  assert.equal(getCandidateMatchScore("ADV/Vario", "Vario"), 2);
+  assert.equal(getCandidateMatchScore("Beat/Mio", "Vario"), -1);
+
+  assert.equal(matchesPlateQuery("D 6420 ZDO/D 6420 ZDQ", "ZDO"), true);
+  assert.equal(matchesPlateQuery("D 6420 ZDO/D 6420 ZDQ", "D 6420 ZDQ"), true);
+  assert.ok(
+    getPlateMatchScore("D 6420 ZDO", "D 6420 ZDO") <
+      getPlateMatchScore("D 6420 ZDO/D 6420 ZDQ", "D 6420 ZDO"),
+  );
+  assert.ok(
+    getPlateMatchScore("D 6420 ZDO/D 6420 ZDQ", "D 6420 ZDO") <
+      getPlateMatchScore("D 6420 ZDQ/D 6420 ZDO", "D 6420 ZDO"),
+  );
+
+  const drivePhotos = [
+    { id: "p-second", name: "IMG_01.jpg", mimeType: "image/jpeg" },
+    { id: "p-first", name: "IMG_02.jpg", mimeType: "image/jpeg" },
+    { id: "p-perfect", name: "IMG_03.jpg", mimeType: "image/jpeg" },
+    { id: "p-other", name: "IMG_04.jpg", mimeType: "image/jpeg" },
+  ];
+
+  const metadata = [
+    {
+      id: 1,
+      session_id: 1,
+      drive_file_id: "p-second",
+      plate_number: "D 6420 ZDQ/D 6420 ZDO",
+      bike_model: "ADV/Vario",
+      bike_color: "Hitam/Abu-abu",
+      jacket_color: "Merah",
+      exif_time: "07:10:00",
+    },
+    {
+      id: 2,
+      session_id: 1,
+      drive_file_id: "p-first",
+      plate_number: "D 6420 ZDO/D 6420 ZDQ",
+      bike_model: "Vario/ADV",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:11:00",
+    },
+    {
+      id: 3,
+      session_id: 1,
+      drive_file_id: "p-perfect",
+      plate_number: "D 6420 ZDO",
+      bike_model: "Vario",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:12:00",
+    },
+    {
+      id: 4,
+      session_id: 1,
+      drive_file_id: "p-other",
+      plate_number: "B 9999 XYZ",
+      bike_model: "Beat",
+      bike_color: "Putih",
+      jacket_color: "Biru",
+      exif_time: "07:13:00",
+    },
+  ];
+
+  const byModel = filterAndRankPhotos(drivePhotos, metadata, {
+    plateNumber: "",
+    bikeModel: "Vario",
+    bikeColor: "",
+    jacketColor: "",
+    exifTimeFrom: "",
+    exifTimeTo: "",
+  });
+  assert.deepEqual(
+    byModel.map((p) => p.id),
+    ["p-perfect", "p-first", "p-second"],
+  );
+
+  const byPlateAndColor = filterAndRankPhotos(drivePhotos, metadata, {
+    plateNumber: "D 6420 ZDO",
+    bikeModel: "",
+    bikeColor: "Hitam",
+    jacketColor: "",
+    exifTimeFrom: "",
+    exifTimeTo: "",
+  });
+  assert.deepEqual(
+    byPlateAndColor.map((p) => p.id),
+    ["p-perfect", "p-first", "p-second"],
+  );
+
+  // Query-side slash candidates should also match and prioritize primary choice
+  const bySlashQuery = filterAndRankPhotos(drivePhotos, metadata, {
+    plateNumber: "",
+    bikeModel: "Vario/Beat",
+    bikeColor: "",
+    jacketColor: "",
+    exifTimeFrom: "",
+    exifTimeTo: "",
+  });
+  assert.deepEqual(
+    bySlashQuery.map((p) => p.id),
+    ["p-perfect", "p-first", "p-second", "p-other"],
+  );
+
+  assert.equal(resolveCanonicalSelectValue(["ADV", "Vario"], "vario"), "Vario");
+  assert.deepEqual(withActiveSelectOption(["ADV", "Vario"], "Vario/ADV"), [
+    "Vario/ADV",
+    "ADV",
+    "Vario",
+  ]);
+});
+
+test("vehicle scan parser and descending match ranking work end-to-end", () => {
+  const parsed = parseAndNormalizeVehicleScanResponse(
+    '```json\n{"plate_number":" d 6420 zdo / d 6420 zdq ","bike_model":"Vario/ADV","bike_color":"hitam/grey/invalidcolor","jacket_color":"tidak terlihat"}\n```',
+  );
+  assert.deepEqual(parsed, {
+    plate_number: "D 6420 ZDO/D 6420 ZDQ",
+    bike_model: "Vario/ADV",
+    bike_color: "Hitam/Abu-abu",
+    jacket_color: null,
+  });
+
+  const scan = {
+    plate_number: "D 6420 ZDO",
+    bike_model: "Vario",
+    bike_color: "Hitam",
+    jacket_color: "Merah",
+  };
+
+  const drivePhotos = [
+    { id: "only-model", name: "IMG_1.jpg", mimeType: "image/jpeg" },
+    { id: "slash-model", name: "IMG_2.jpg", mimeType: "image/jpeg" },
+    { id: "perfect", name: "IMG_3.jpg", mimeType: "image/jpeg" },
+    { id: "wrong-bike", name: "IMG_4.jpg", mimeType: "image/jpeg" },
+  ];
+
+  const metadata = [
+    {
+      id: 1,
+      session_id: 1,
+      drive_file_id: "only-model",
+      plate_number: null,
+      bike_model: "Vario",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:05:00",
+    },
+    {
+      id: 2,
+      session_id: 1,
+      drive_file_id: "slash-model",
+      plate_number: "D 6420 ZDO",
+      bike_model: "ADV/Vario",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:06:00",
+    },
+    {
+      id: 3,
+      session_id: 1,
+      drive_file_id: "perfect",
+      plate_number: "D 6420 ZDO",
+      bike_model: "Vario",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:07:00",
+    },
+    {
+      id: 4,
+      session_id: 1,
+      drive_file_id: "wrong-bike",
+      plate_number: "B 1111 AA",
+      bike_model: "Beat",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:08:00",
+    },
+  ];
+
+  assert.equal(scorePhotoAgainstScan(metadata[2], scan), 100);
+  assert.equal(scorePhotoAgainstScan(metadata[3], scan), -1);
+
+  const ranked = rankPhotosByScan(drivePhotos, metadata, scan);
+  assert.deepEqual(
+    ranked.map((item) => item.photo.id),
+    ["perfect", "slash-model", "only-model"],
+  );
+  assert.equal(ranked[0].matchPercent, 100);
+  assert.ok(ranked[0].matchPercent > ranked[1].matchPercent);
+  assert.ok(ranked[1].matchPercent > ranked[2].matchPercent);
+});
+
+test("global scan ranks across scoped event/date or attaches event and date globally", () => {
+  const sessions = [
+    { id: 10, location: "Ciwidey", session_date: "2026-11-29" },
+    { id: 11, location: "Ciwidey", session_date: "2026-11-29" },
+    { id: 12, location: "Ciwidey", session_date: "2026-11-22" },
+    { id: 13, location: "Pangalengan", session_date: "2026-11-28" },
+  ];
+
+  const photoMetadata = [
+    {
+      id: 101,
+      session_id: 10,
+      drive_file_id: "cw-29-a",
+      file_name: "CW1.jpg",
+      plate_number: "D 6420 ZDO",
+      bike_model: "Aerox",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:05:00",
+    },
+    {
+      id: 102,
+      session_id: 11,
+      drive_file_id: "cw-29-b",
+      file_name: "CW2.jpg",
+      plate_number: "D 6420 ZDO",
+      bike_model: "Aerox/Vario",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:10:00",
+    },
+    {
+      id: 103,
+      session_id: 12,
+      drive_file_id: "cw-22-a",
+      file_name: "CW3.jpg",
+      plate_number: null,
+      bike_model: "Aerox",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "07:15:00",
+    },
+    {
+      id: 104,
+      session_id: 13,
+      drive_file_id: "pg-28-a",
+      file_name: "PG1.jpg",
+      plate_number: "D 6420 ZDO",
+      bike_model: "Aerox",
+      bike_color: "Hitam",
+      jacket_color: "Merah",
+      exif_time: "08:00:00",
+    },
+  ];
+
+  const scan = {
+    plate_number: "D 6420 ZDO",
+    bike_model: "Aerox",
+    bike_color: "Hitam",
+    jacket_color: "Merah",
+  };
+
+  // 1. Scoped to Ciwidey tanggal 29 (sessions 10 & 11 only)
+  const ciwidey29Map = new Map(
+    sessions.slice(0, 2).map((session) => [session.id, session]),
+  );
+  const ciwidey29Ranked = rankGlobalPhotosByScan(
+    photoMetadata,
+    ciwidey29Map,
+    scan,
+  );
+  assert.deepEqual(
+    ciwidey29Ranked.map((item) => item.photo.id),
+    ["cw-29-a", "cw-29-b"],
+  );
+  assert.equal(ciwidey29Ranked[0].matchPercent, 100);
+  assert.ok(ciwidey29Ranked[0].matchPercent > ciwidey29Ranked[1].matchPercent);
+
+  // 2. Full global without event/date filter -> attaches event and date across all sessions
+  const allMap = new Map(sessions.map((session) => [session.id, session]));
+  const globalRanked = rankGlobalPhotosByScan(photoMetadata, allMap, scan);
+  assert.deepEqual(
+    globalRanked.map((item) => ({
+      id: item.photo.id,
+      location: item.session.location,
+      date: item.session.session_date,
+      percent: item.matchPercent,
+    })),
+    [
+      { id: "cw-29-a", location: "Ciwidey", date: "2026-11-29", percent: 100 },
+      {
+        id: "pg-28-a",
+        location: "Pangalengan",
+        date: "2026-11-28",
+        percent: 100,
+      },
+      { id: "cw-29-b", location: "Ciwidey", date: "2026-11-29", percent: 98 },
+      { id: "cw-22-a", location: "Ciwidey", date: "2026-11-22", percent: 60 },
+    ],
+  );
+});
+
+test("bike model matching handles brand prefixes, punctuation, and model families safely", () => {
+  assert.equal(getBikeModelMatchScore("V-Ixion", "Vixion"), 0);
+  assert.equal(getBikeModelMatchScore("Yamaha NMAX", "Nmax"), 0);
+  assert.equal(getBikeModelMatchScore("RX-King", "RX King"), 0);
+  assert.equal(getBikeModelMatchScore("Royal Enfield Himalayan", "Himalayan"), 0);
+
+  assert.ok(getBikeModelMatchScore("BMW R1250GS", "R1200") > 0);
+  assert.ok(
+    getBikeModelMatchScore("BMW R1250GS", "BMW R1250GS") <
+      getBikeModelMatchScore("BMW R1250GS", "R1200"),
+  );
+  assert.equal(getBikeModelMatchScore("R15", "R1"), -1);
+  assert.equal(getBikeModelMatchScore("CBR", "CB"), -1);
+  assert.equal(getBikeModelMatchScore("Honda Blade", "Honda Supra"), -1);
+
+  const bmwMatch = scorePhotoAgainstScan(
+    {
+      id: 106439,
+      session_id: 465,
+      drive_file_id: "123",
+      plate_number: null,
+      bike_model: "BMW R1250GS",
+      bike_color: "Biru",
+      jacket_color: "Hitam",
+    },
+    {
+      plate_number: null,
+      bike_model: "R1200",
+      bike_color: "Biru",
+      jacket_color: "Biru",
+    },
+  );
+  assert.ok(bmwMatch > 0 && bmwMatch < 100);
+
+  const bmwTerms = getModelFamilySearchTerms("BMW R1200GS/BMW R1250GS");
+  assert.ok(bmwTerms.includes("bmw r1250gs") || bmwTerms.includes("BMW R1250GS"));
+  assert.ok(bmwTerms.includes("r1200"));
+
+  const orFilter = buildSupabaseScanOrFilter({
+    plate_number: "D 6420 ZDO",
+    bike_model: "BMW R1200GS/BMW R1250GS",
+    bike_color: "Biru",
+    jacket_color: "Biru",
+  });
+  assert.ok(orFilter?.includes("plate_number.ilike.*6420*"));
+  assert.ok(orFilter?.toLowerCase().includes("bike_model.ilike.*bmw r1250gs*"));
+});
+
+test("in-app browser detection and Chrome intent URLs handle Instagram Android/iOS", () => {
+  const igAndroid = detectInAppBrowser(
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 Instagram 310.0.0.35.109",
+  );
+  assert.equal(igAndroid.isInApp, true);
+  assert.equal(igAndroid.isInstagram, true);
+  assert.equal(igAndroid.isAndroid, true);
+  assert.equal(igAndroid.isIOS, false);
+  assert.equal(igAndroid.appName, "Instagram");
+
+  const igIOS = detectInAppBrowser(
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21C62 Instagram 310.0.0.21.109 (iPhone15,2; iOS 17_2)",
+  );
+  assert.equal(igIOS.isInApp, true);
+  assert.equal(igIOS.isInstagram, true);
+  assert.equal(igIOS.isIOS, true);
+  assert.equal(igIOS.isAndroid, false);
+
+  const normalChrome = detectInAppBrowser(
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+  );
+  assert.equal(normalChrome.isInApp, false);
+
+  const intent = buildAndroidChromeIntentUrl("https://carifoto.id/session/465?foo=1");
+  assert.ok(intent?.startsWith("intent://carifoto.id/session/465?foo=1#Intent;scheme=https;package=com.android.chrome;"));
+  assert.equal(buildAndroidChromeIntentUrl("javascript:alert(1)"), null);
+
+  assert.equal(
+    buildDriveDownloadUrl("abc123", "DSC_0578.JPG", true),
+    "/api/drive-download?id=abc123&name=DSC_0578.JPG&inline=1",
+  );
 });

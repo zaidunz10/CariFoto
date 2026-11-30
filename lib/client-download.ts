@@ -1,0 +1,159 @@
+import { sanitizeDownloadFilename } from "./drive";
+import type { DriveItem } from "./types";
+
+export interface InAppBrowserInfo {
+  isInApp: boolean;
+  isInstagram: boolean;
+  isIOS: boolean;
+  isAndroid: boolean;
+  appName: string | null;
+}
+
+export interface DownloadPhotoResult {
+  status: "downloaded" | "shared" | "cancelled" | "inapp-fallback";
+  downloadUrl: string;
+  inlineUrl: string;
+}
+
+/**
+ * Detects restricted mobile in-app browsers (Instagram, Facebook, TikTok, LINE, WeChat)
+ * where blob: downloads and multi-file downloads are commonly blocked or ignored.
+ */
+export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
+  const ua = userAgent || "";
+
+  let appName: string | null = null;
+  const isInstagram = /\bInstagram\b/i.test(ua);
+
+  if (isInstagram) {
+    appName = "Instagram";
+  } else if (/\b(FBAN|FBAV|FB_IAB)\b/i.test(ua)) {
+    appName = "Facebook";
+  } else if (/\b(BytedanceWebview|Musical_ly|TikTok)\b/i.test(ua)) {
+    appName = "TikTok";
+  } else if (/\bLine\//i.test(ua)) {
+    appName = "LINE";
+  } else if (/\bMicroMessenger\b/i.test(ua)) {
+    appName = "WeChat";
+  }
+
+  const isAndroid = /\bAndroid\b/i.test(ua);
+  const isIOS = /\b(iPhone|iPad|iPod)\b/i.test(ua);
+
+  return {
+    isInApp: Boolean(appName),
+    isInstagram,
+    isIOS,
+    isAndroid,
+    appName,
+  };
+}
+
+/**
+ * Builds an Android intent:// URL to hand off the current page from an in-app WebView to Chrome.
+ */
+export function buildAndroidChromeIntentUrl(currentUrl: string): string | null {
+  try {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    const scheme = parsed.protocol.replace(":", "");
+    const pathAndQuery = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const fallback = encodeURIComponent(parsed.toString());
+    return `intent://${pathAndQuery}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  } catch {
+    return null;
+  }
+}
+
+export function buildDriveDownloadUrl(
+  fileId: string,
+  fileName?: string | null,
+  inline: boolean = false,
+): string {
+  const safeName = sanitizeDownloadFilename(fileName);
+  const base = `/api/drive-download?id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(safeName)}`;
+  return inline ? `${base}&inline=1` : base;
+}
+
+function triggerAnchorDownload(href: string, filename: string) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+/**
+ * Downloads a photo across desktop, mobile browsers, and restricted in-app browsers like Instagram.
+ * Inside in-app WebViews (where blob: downloads fail), attempts Web Share API with files first,
+ * then falls back to direct HTTP download (Android) and returns inline URLs for manual save/browser escape.
+ */
+export async function downloadPhotoCrossPlatform(
+  photo: Pick<DriveItem, "id" | "name">,
+  options?: { allowShareSheet?: boolean },
+): Promise<DownloadPhotoResult> {
+  const filename = sanitizeDownloadFilename(photo.name);
+  const downloadUrl = buildDriveDownloadUrl(photo.id, filename, false);
+  const inlineUrl = buildDriveDownloadUrl(photo.id, filename, true);
+  const inApp = detectInAppBrowser(
+    typeof navigator !== "undefined" ? navigator.userAgent : "",
+  );
+
+  const response = await fetch(downloadUrl);
+  if (!response.ok) {
+    const errorData = (await response.json().catch(() => null)) as {
+      detail?: string;
+      error?: string;
+    } | null;
+    throw new Error(
+      `${filename}: ${errorData?.detail || errorData?.error || response.statusText}`,
+    );
+  }
+
+  const blob = await response.blob();
+
+  if (!inApp.isInApp) {
+    const blobUrl = URL.createObjectURL(blob);
+    triggerAnchorDownload(blobUrl, filename);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 10000);
+    return { status: "downloaded", downloadUrl, inlineUrl };
+  }
+
+  if (
+    options?.allowShareSheet !== false &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.canShare === "function" &&
+    typeof navigator.share === "function"
+  ) {
+    try {
+      const file = new File([blob], filename, {
+        type: blob.type || "image/jpeg",
+      });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: filename,
+        });
+        return { status: "shared", downloadUrl, inlineUrl };
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return { status: "cancelled", downloadUrl, inlineUrl };
+      }
+    }
+  }
+
+  // Fallback for Instagram / WebView: use direct HTTP URL (never blob:),
+  // and signal UI to offer Chrome/Safari escape or tap-and-hold image save.
+  if (inApp.isAndroid) {
+    triggerAnchorDownload(downloadUrl, filename);
+  }
+
+  return { status: "inapp-fallback", downloadUrl, inlineUrl };
+}

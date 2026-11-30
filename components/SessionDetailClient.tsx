@@ -3,12 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import InAppBrowserBanner from "@/components/InAppBrowserBanner";
+import InAppDownloadFallbackModal, {
+  type InAppFallbackPhoto,
+} from "@/components/InAppDownloadFallbackModal";
+import VehicleScanPanel from "@/components/VehicleScanPanel";
 import {
+  detectInAppBrowser,
+  downloadPhotoCrossPlatform,
+} from "@/lib/client-download";
+import {
+  collectUniqueFilterOptions,
   extractFolderId,
+  filterAndRankPhotos,
   getPhotoImageUrl,
-  getPlateMatchScore,
-  matchesPlateQuery,
-  parseTimeToMinutes,
+  resolveCanonicalSelectValue,
+  withActiveSelectOption,
 } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
 import type {
@@ -17,6 +27,10 @@ import type {
   PhotoMetadata,
   Session,
 } from "@/lib/types";
+import {
+  rankPhotosByScan,
+  type ScannedVehicleJson,
+} from "@/lib/vehicle-scan";
 import { buildWhatsAppMessage, normalizeWhatsAppNumber } from "@/lib/whatsapp";
 
 const EMPTY_FILTERS: PhotoFilters = {
@@ -96,6 +110,8 @@ export default function SessionDetailClient({
     type: "loading" | "success" | "error";
     message: string;
   } | null>(null);
+  const [inAppFallback, setInAppFallback] =
+    useState<InAppFallbackPhoto | null>(null);
 
   const initialRootFolderId = useMemo(
     () => extractFolderId(initialSession.drive_folder_id),
@@ -119,6 +135,8 @@ export default function SessionDetailClient({
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [showSearchBanner, setShowSearchBanner] = useState(true);
+  const [scanResult, setScanResult] = useState<ScannedVehicleJson | null>(null);
+  const [isScanMode, setIsScanMode] = useState(false);
   const [draftFilters, setDraftFilters] = useState<PhotoFilters>(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] =
     useState<PhotoFilters>(EMPTY_FILTERS);
@@ -155,6 +173,8 @@ export default function SessionDetailClient({
 
   const loadDriveFolderContent = useCallback(async (folderId: string) => {
     setSelectedPhotoIds([]);
+    setScanResult(null);
+    setIsScanMode(false);
     setDraftFilters(EMPTY_FILTERS);
     setAppliedFilters(EMPTY_FILTERS);
     setCurrentFolderId(folderId);
@@ -237,21 +257,16 @@ export default function SessionDetailClient({
   );
 
   const uniqueFilterOptions = useMemo(() => {
-    const unique = (values: (string | null | undefined)[]) => {
-      const map = new Map<string, string>();
-      for (const raw of values) {
-        const trimmed = raw?.trim();
-        if (!trimmed) continue;
-        const key = trimmed.toLowerCase();
-        if (!map.has(key)) map.set(key, trimmed);
-      }
-      return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-    };
-
     return {
-      bikeModels: unique(photoMetadata.map((photo) => photo.bike_model)),
-      bikeColors: unique(photoMetadata.map((photo) => photo.bike_color)),
-      jacketColors: unique(photoMetadata.map((photo) => photo.jacket_color)),
+      bikeModels: collectUniqueFilterOptions(
+        photoMetadata.map((photo) => photo.bike_model),
+      ),
+      bikeColors: collectUniqueFilterOptions(
+        photoMetadata.map((photo) => photo.bike_color),
+      ),
+      jacketColors: collectUniqueFilterOptions(
+        photoMetadata.map((photo) => photo.jacket_color),
+      ),
     };
   }, [photoMetadata]);
 
@@ -259,76 +274,54 @@ export default function SessionDetailClient({
     value.trim(),
   ).length;
 
-  const displayedPhotos = useMemo(() => {
-    const normalize = (value?: string | null) =>
-      value?.toLowerCase().trim().replace(/\s+/g, " ") || "";
+  const isFilteringOrScanning =
+    activeFilterCount > 0 || (isScanMode && Boolean(scanResult));
 
-    const filters = {
-      plateNumber: appliedFilters.plateNumber.trim(),
-      bikeModel: normalize(appliedFilters.bikeModel),
-      bikeColor: normalize(appliedFilters.bikeColor),
-      jacketColor: normalize(appliedFilters.jacketColor),
-      fromMinutes: parseTimeToMinutes(appliedFilters.exifTimeFrom),
-      toMinutes: parseTimeToMinutes(appliedFilters.exifTimeTo),
-    };
-
-    if (activeFilterCount === 0) return drivePhotos;
-
-    const sourceList: DriveItem[] =
-      drivePhotos.length > 0
-        ? drivePhotos
-        : photoMetadata.map((meta) => ({
-            id: meta.drive_file_id,
-            name: meta.file_name || `${meta.drive_file_id}.jpg`,
-            mimeType: "image/jpeg",
-            webViewLink: `https://drive.google.com/file/d/${meta.drive_file_id}/view`,
-          }));
-
-    const filtered = sourceList.filter((drivePhoto) => {
-      const metadata = metadataByDriveId.get(drivePhoto.id);
-      if (!metadata) return false;
-
-      const bikeModel = normalize(metadata.bike_model);
-      const bikeColor = normalize(metadata.bike_color);
-      const jacketColor = normalize(metadata.jacket_color);
-      const photoMinutes = parseTimeToMinutes(metadata.exif_time);
-
-      const matchPlate =
-        !filters.plateNumber ||
-        matchesPlateQuery(metadata.plate_number, filters.plateNumber);
-
-      const matchTimeFrom =
-        filters.fromMinutes === null ||
-        (photoMinutes !== null && photoMinutes >= filters.fromMinutes);
-
-      const matchTimeTo =
-        filters.toMinutes === null ||
-        (photoMinutes !== null && photoMinutes <= filters.toMinutes);
-
-      return (
-        matchPlate &&
-        (!filters.bikeModel || bikeModel === filters.bikeModel) &&
-        (!filters.bikeColor || bikeColor === filters.bikeColor) &&
-        (!filters.jacketColor || jacketColor === filters.jacketColor) &&
-        matchTimeFrom &&
-        matchTimeTo
-      );
-    });
-
-    if (!filters.plateNumber) return filtered;
-
-    return [...filtered].sort((a, b) => {
-      const scoreA = getPlateMatchScore(
-        metadataByDriveId.get(a.id)?.plate_number,
-        filters.plateNumber,
-      );
-      const scoreB = getPlateMatchScore(
-        metadataByDriveId.get(b.id)?.plate_number,
-        filters.plateNumber,
-      );
-      return scoreA - scoreB;
-    });
+  const scanRankedEntries = useMemo(() => {
+    if (!isScanMode || !scanResult) return [];
+    return rankPhotosByScan(
+      drivePhotos,
+      photoMetadata,
+      scanResult,
+      {
+        exifTimeFrom: appliedFilters.exifTimeFrom,
+        exifTimeTo: appliedFilters.exifTimeTo,
+      },
+      metadataByDriveId,
+    );
   }, [
+    isScanMode,
+    scanResult,
+    drivePhotos,
+    photoMetadata,
+    appliedFilters.exifTimeFrom,
+    appliedFilters.exifTimeTo,
+    metadataByDriveId,
+  ]);
+
+  const scanMatchPercentById = useMemo(
+    () =>
+      new Map(
+        scanRankedEntries.map((entry) => [entry.photo.id, entry.matchPercent]),
+      ),
+    [scanRankedEntries],
+  );
+
+  const displayedPhotos = useMemo(() => {
+    if (isScanMode && scanResult) {
+      return scanRankedEntries.map((entry) => entry.photo);
+    }
+    if (activeFilterCount === 0) return drivePhotos;
+    return filterAndRankPhotos(
+      drivePhotos,
+      photoMetadata,
+      appliedFilters,
+      metadataByDriveId,
+    );
+  }, [
+    isScanMode,
+    scanResult,
+    scanRankedEntries,
     drivePhotos,
     photoMetadata,
     metadataByDriveId,
@@ -378,47 +371,53 @@ export default function SessionDetailClient({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedPhoto, goToPreviousPhoto, goToNextPhoto]);
 
+  function handleScanComplete(result: ScannedVehicleJson) {
+    setSelectedPhotoIds([]);
+    setScanResult(result);
+    setIsScanMode(true);
+
+    const nextFilters: PhotoFilters = {
+      plateNumber: result.plate_number || "",
+      bikeModel: resolveCanonicalSelectValue(
+        uniqueFilterOptions.bikeModels,
+        result.bike_model,
+      ),
+      bikeColor: resolveCanonicalSelectValue(
+        uniqueFilterOptions.bikeColors,
+        result.bike_color,
+      ),
+      jacketColor: resolveCanonicalSelectValue(
+        uniqueFilterOptions.jacketColors,
+        result.jacket_color,
+      ),
+      exifTimeFrom: draftFilters.exifTimeFrom,
+      exifTimeTo: draftFilters.exifTimeTo,
+    };
+
+    setDraftFilters(nextFilters);
+    setAppliedFilters(nextFilters);
+  }
+
+  function handleClearScan() {
+    setScanResult(null);
+    setIsScanMode(false);
+    handleResetFilters();
+  }
+
   function handleApplySearch(e?: React.FormEvent) {
     if (e) e.preventDefault();
     setSelectedPhotoIds([]);
+    setIsScanMode(false);
     setAppliedFilters({ ...draftFilters });
     setIsSearchOpen(false);
   }
 
   function handleResetFilters() {
+    setScanResult(null);
+    setIsScanMode(false);
     setDraftFilters(EMPTY_FILTERS);
     setAppliedFilters(EMPTY_FILTERS);
     setSelectedPhotoIds([]);
-  }
-
-  async function downloadSinglePhoto(photo: DriveItem) {
-    const filename = photo.name || "photo.jpg";
-    const response = await fetch(
-      `/api/drive-download?id=${encodeURIComponent(photo.id)}&name=${encodeURIComponent(filename)}`,
-    );
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => null);
-      console.error("Detail download gagal:", errorData);
-
-      throw new Error(
-        `${filename}: ${errorData?.detail || errorData?.error || response.statusText}`,
-      );
-    }
-
-    const blob = await response.blob();
-    const blobUrl = URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = filename;
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    URL.revokeObjectURL(blobUrl);
   }
 
   async function handleDownloadPhoto(fileId: string) {
@@ -437,11 +436,31 @@ export default function SessionDetailClient({
         message: `Sedang mengunduh ${photo.name || "foto HD"}... Mohon tunggu sebentar.`,
       });
 
-      await downloadSinglePhoto(photo);
+      const outcome = await downloadPhotoCrossPlatform(photo, {
+        allowShareSheet: true,
+      });
+
+      if (outcome.status === "cancelled") {
+        setDownloadAlert(null);
+        return;
+      }
+
+      if (outcome.status === "inapp-fallback") {
+        setDownloadAlert(null);
+        setInAppFallback({
+          name: photo.name || "photo.jpg",
+          inlineUrl: outcome.inlineUrl,
+          downloadUrl: outcome.downloadUrl,
+        });
+        return;
+      }
 
       setDownloadAlert({
         type: "success",
-        message: `Berhasil mengunduh ${photo.name || "foto HD"}!`,
+        message:
+          outcome.status === "shared"
+            ? `Silakan pilih "Simpan Gambar" di menu bagikan untuk ${photo.name || "foto HD"}!`
+            : `Berhasil mengunduh ${photo.name || "foto HD"}!`,
       });
       window.setTimeout(() => {
         setDownloadAlert((prev) => (prev?.type === "success" ? null : prev));
@@ -469,6 +488,25 @@ export default function SessionDetailClient({
 
     if (!queue.length) return;
 
+    if (queue.length === 1) {
+      await handleDownloadPhoto(queue[0].id);
+      return;
+    }
+
+    const inApp = detectInAppBrowser(
+      typeof navigator !== "undefined" ? navigator.userAgent : "",
+    );
+    if (inApp.isInApp) {
+      setDownloadAlert({
+        type: "error",
+        message: `Browser ${inApp.appName || "Instagram"} membatasi unduh banyak foto sekaligus. Buka di ${inApp.isAndroid ? "Chrome" : "Safari"} lewat panduan di atas, atau unduh satu per satu.`,
+      });
+      window.setTimeout(() => {
+        setDownloadAlert((prev) => (prev?.type === "error" ? null : prev));
+      }, 6000);
+      return;
+    }
+
     setDownloadProgress({
       current: 0,
       total: queue.length,
@@ -492,7 +530,7 @@ export default function SessionDetailClient({
       });
 
       try {
-        await downloadSinglePhoto(photo);
+        await downloadPhotoCrossPlatform(photo, { allowShareSheet: false });
         setDownloadProgress((prev) => ({
           ...prev,
           current: index + 1,
@@ -722,19 +760,19 @@ export default function SessionDetailClient({
               </button>
             )}
 
-            {/* Tombol Dropdown Cari Foto */}
+            {/* Tombol Dropdown Cari Foto & Scan Motor AI */}
             {!multiSelectMode && hasSearchData && (
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setIsSearchOpen((prev) => !prev)}
                   className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[9px] font-bold shadow-lg transition sm:text-[10px] ${
-                    isSearchOpen || activeFilterCount > 0
+                    isSearchOpen || isFilteringOrScanning
                       ? "border-[#7B4FE0] bg-[#7B4FE0] text-white shadow-[#7B4FE0]/25"
                       : "border-[#7B4FE0]/40 bg-[#181520] text-[#D9CBFF] shadow-[#7B4FE0]/10 hover:border-[#7B4FE0] hover:text-white"
                   }`}
                 >
-                  <span>🔎 Cari Foto</span>
+                  <span>🔎 Cari / Scan Motor</span>
                   {activeFilterCount > 0 && (
                     <span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[9px]">
                       {activeFilterCount}
@@ -822,7 +860,7 @@ export default function SessionDetailClient({
           )}
         </div>
 
-        {/* Dropdown Panel Filter */}
+        {/* Dropdown Panel Filter + Scan Foto Motor AI */}
         {hasSearchData && isSearchOpen && (
           <div className="border-t border-[#302A3A] bg-[#181520]/98 shadow-2xl backdrop-blur-xl">
             <form
@@ -831,8 +869,8 @@ export default function SessionDetailClient({
             >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <p className="text-[11px] text-[#AAA1B8]">
-                  Isi satu atau beberapa kolom (opsional), lalu tekan{" "}
-                  <strong className="text-white">Cari Foto</strong>.
+                  Scan foto motor kamu atau isi kolom filter secara manual, lalu
+                  tekan <strong className="text-white">Cari Foto</strong>.
                 </p>
                 <button
                   type="button"
@@ -843,6 +881,13 @@ export default function SessionDetailClient({
                 </button>
               </div>
 
+              <VehicleScanPanel
+                scanResult={scanResult}
+                matchedCount={displayedPhotos.length}
+                onScanComplete={handleScanComplete}
+                onClearScan={handleClearScan}
+              />
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
                 <label className="text-[11px] font-bold text-[#AAA1B8]">
                   Plat / Nomor Kendaraan
@@ -850,6 +895,7 @@ export default function SessionDetailClient({
                     value={draftFilters.plateNumber}
                     onChange={(event) => {
                       const plateNumber = event.target.value;
+                      setIsScanMode(false);
                       setDraftFilters((prev) => ({
                         ...prev,
                         plateNumber,
@@ -878,7 +924,10 @@ export default function SessionDetailClient({
                     className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#100E17] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0]"
                   >
                     <option value="">Semua Model Motor</option>
-                    {uniqueFilterOptions.bikeModels.map((value) => (
+                    {withActiveSelectOption(
+                      uniqueFilterOptions.bikeModels,
+                      draftFilters.bikeModel,
+                    ).map((value) => (
                       <option key={value} value={value}>
                         {value}
                       </option>
@@ -899,7 +948,10 @@ export default function SessionDetailClient({
                     className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#100E17] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0]"
                   >
                     <option value="">Semua Warna Motor</option>
-                    {uniqueFilterOptions.bikeColors.map((value) => (
+                    {withActiveSelectOption(
+                      uniqueFilterOptions.bikeColors,
+                      draftFilters.bikeColor,
+                    ).map((value) => (
                       <option key={value} value={value}>
                         {value}
                       </option>
@@ -920,7 +972,10 @@ export default function SessionDetailClient({
                     className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#100E17] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0]"
                   >
                     <option value="">Semua Warna Jaket</option>
-                    {uniqueFilterOptions.jacketColors.map((value) => (
+                    {withActiveSelectOption(
+                      uniqueFilterOptions.jacketColors,
+                      draftFilters.jacketColor,
+                    ).map((value) => (
                       <option key={value} value={value}>
                         {value}
                       </option>
@@ -979,21 +1034,23 @@ export default function SessionDetailClient({
         )}
       </header>
 
+      <InAppBrowserBanner />
+
       {/* Banner Info jika sesi punya metadata motor */}
       {hasSearchData &&
         showSearchBanner &&
-        activeFilterCount === 0 &&
+        !isFilteringOrScanning &&
         !isSearchOpen && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#7B4FE0]/40 bg-[#7B4FE0]/10 px-3.5 py-2.5 text-xs shadow-md">
             <div className="flex items-center gap-2 text-[#D9CBFF]">
               <span className="text-base">🏍️</span>
               <span>
                 <strong className="text-white">
-                  Kamu bisa cari motor kamu di sini!
+                  Kamu bisa scan atau cari motor kamu di sini!
                 </strong>{" "}
                 <span className="hidden text-[#AAA1B8] sm:inline">
-                  Cari cepat berdasarkan plat nomor, jenis motor, warna, atau
-                  jam lewat.
+                  Unggah foto motor untuk scan AI otomatis atau cari manual
+                  berdasarkan plat nomor, jenis motor, warna, atau jam lewat.
                 </span>
               </span>
             </div>
@@ -1004,7 +1061,7 @@ export default function SessionDetailClient({
                 onClick={() => setIsSearchOpen(true)}
                 className="rounded-lg bg-[#7B4FE0] px-3 py-1.5 text-[11px] font-bold text-white shadow-md shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9]"
               >
-                Cari Sekarang
+                📷 Scan / Cari
               </button>
               <button
                 type="button"
@@ -1018,13 +1075,15 @@ export default function SessionDetailClient({
           </div>
         )}
 
-      {/* Bar Info Ringkas saat filter aktif */}
-      {hasSearchData && activeFilterCount > 0 && (
+      {/* Bar Info Ringkas saat filter/scan aktif */}
+      {hasSearchData && isFilteringOrScanning && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#7B4FE0]/40 bg-[#181520] px-3.5 py-2.5 text-xs">
           <span className="font-bold text-[#D9CBFF]">
-            {drivePhotos.length > 0
-              ? `Menampilkan ${displayedPhotos.length} dari ${drivePhotos.length} foto di folder ini`
-              : `Ditemukan ${displayedPhotos.length} foto di seluruh sesi ini`}
+            {isScanMode && scanResult
+              ? `Hasil Scan AI: ${displayedPhotos.length} foto cocok (diurutkan 100% → menurun)`
+              : drivePhotos.length > 0
+                ? `Menampilkan ${displayedPhotos.length} dari ${drivePhotos.length} foto di folder ini`
+                : `Ditemukan ${displayedPhotos.length} foto di seluruh sesi ini`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -1032,7 +1091,7 @@ export default function SessionDetailClient({
               onClick={() => setIsSearchOpen(true)}
               className="font-bold text-[#7B4FE0] hover:underline"
             >
-              Ubah filter
+              {isScanMode ? "Lihat JSON / Ubah" : "Ubah filter"}
             </button>
             <span className="text-[#302A3A]">|</span>
             <button
@@ -1130,7 +1189,7 @@ export default function SessionDetailClient({
             </button>
           )}
         </div>
-      ) : driveFolders.length === 0 && displayedPhotos.length === 0 && activeFilterCount === 0 ? (
+      ) : driveFolders.length === 0 && displayedPhotos.length === 0 && !isFilteringOrScanning ? (
         <div className="rounded-2xl border border-[#302A3A] bg-[#181520] p-6 py-16 text-center">
           <span className="mb-3 block text-4xl">📂</span>
           <p className="mb-1 text-sm font-bold text-white">
@@ -1140,23 +1199,27 @@ export default function SessionDetailClient({
             Belum ada file foto di folder ini.
           </p>
         </div>
-      ) : activeFilterCount > 0 && displayedPhotos.length === 0 ? (
+      ) : isFilteringOrScanning && displayedPhotos.length === 0 ? (
         <div className="rounded-2xl border border-[#302A3A] bg-[#181520] p-6 py-16 text-center">
           <span className="mb-3 block text-4xl">🔎</span>
           <p className="mb-1 text-sm font-bold text-white">
             Foto tidak ditemukan
           </p>
           <p className="text-xs text-[#AAA1B8]">
-            Coba kurangi filter atau kosongkan salah satu isian pencarian.
+            Coba kurangi filter atau scan ulang dengan foto yang lebih jelas.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
           {displayedPhotos.map((photo) => {
             const isSelected = selectedPhotoIds.includes(photo.id);
-            const matchedPlate = appliedFilters.plateNumber.trim()
-              ? metadataByDriveId.get(photo.id)?.plate_number
-              : null;
+            const scanMatchPercent = isScanMode
+              ? scanMatchPercentById.get(photo.id)
+              : undefined;
+            const matchedPlate =
+              appliedFilters.plateNumber.trim() || isScanMode
+                ? metadataByDriveId.get(photo.id)?.plate_number
+                : null;
 
             return (
               <div
@@ -1197,6 +1260,18 @@ export default function SessionDetailClient({
                     }}
                   />
                 </div>
+
+                {typeof scanMatchPercent === "number" && (
+                  <div
+                    className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold backdrop-blur-sm ${
+                      scanMatchPercent === 100
+                        ? "border-emerald-400/50 bg-emerald-950/85 text-emerald-200"
+                        : "border-[#7B4FE0]/50 bg-[#181520]/85 text-[#D9CBFF]"
+                    }`}
+                  >
+                    {scanMatchPercent}%
+                  </div>
+                )}
 
                 {matchedPlate && (
                   <div className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-md border border-white/15 bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-[#D9CBFF] backdrop-blur-sm">
@@ -1302,15 +1377,22 @@ export default function SessionDetailClient({
 
             {/* Detail Kendaraan, Plat Nomor, Jaket & EXIF */}
             <div className="w-full rounded-2xl border border-[#302A3A] bg-[#181520] p-4 shadow-2xl">
-              <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-bold text-white sm:text-sm">
                   Detail Foto &amp; Kendaraan
                 </p>
-                {selectedPhotoMetadata?.exif_time && (
-                  <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
-                    ⏰ EXIF {selectedPhotoMetadata.exif_time}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {isScanMode && scanMatchPercentById.has(selectedPhoto.id) && (
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                      Cocok {scanMatchPercentById.get(selectedPhoto.id)}%
+                    </span>
+                  )}
+                  {selectedPhotoMetadata?.exif_time && (
+                    <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
+                      ⏰ EXIF {selectedPhotoMetadata.exif_time}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {isLoadingMetadata && !selectedPhotoMetadata ? (
@@ -1386,6 +1468,11 @@ export default function SessionDetailClient({
           </div>
         </div>
       )}
+
+      <InAppDownloadFallbackModal
+        fallback={inAppFallback}
+        onClose={() => setInAppFallback(null)}
+      />
 
       <ConfirmDialog
         open={dialogState.open}

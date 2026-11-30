@@ -2,17 +2,37 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BottomNav from "@/components/BottomNav";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import InAppBrowserBanner from "@/components/InAppBrowserBanner";
+import InAppDownloadFallbackModal, {
+  type InAppFallbackPhoto,
+} from "@/components/InAppDownloadFallbackModal";
+import VehicleScanPanel, {
+  type ScanMatchedEventSummary,
+} from "@/components/VehicleScanPanel";
 import WhatsAppIcon from "@/img/whatsapp.png";
+import { downloadPhotoCrossPlatform } from "@/lib/client-download";
+import { getPhotoImageUrl } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
-import type { Session } from "@/lib/types";
+import type { PhotoMetadata, Session } from "@/lib/types";
+import {
+  buildSupabaseScanOrFilter,
+  rankGlobalPhotosByScan,
+  type GlobalScanRankedPhoto,
+  type ScannedVehicleJson,
+} from "@/lib/vehicle-scan";
 import {
   buildWhatsAppMessage,
   formatSessionDayDate,
   normalizeWhatsAppNumber,
 } from "@/lib/whatsapp";
+
+const PHOTO_METADATA_COLUMNS =
+  "id,session_id,drive_file_id,file_name,exif_time,plate_number,bike_model,bike_color,jacket_color";
+const SUPABASE_PAGE_SIZE = 1000;
+const MAX_GLOBAL_SCAN_PAGES = 25;
 
 interface HomeClientProps {
   initialSessions: Session[];
@@ -30,6 +50,32 @@ export default function HomeClient({
   const [selectedLocation, setSelectedLocation] = useState<string>("");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [isSearchTriggered, setIsSearchTriggered] = useState<boolean>(false);
+
+  const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
+  const [scanResult, setScanResult] = useState<ScannedVehicleJson | null>(null);
+  const [scanScopeMode, setScanScopeMode] = useState<
+    "idle" | "scoped" | "global"
+  >("idle");
+  const [scanLocation, setScanLocation] = useState<string>("");
+  const [scanDate, setScanDate] = useState<string>("");
+  const [scanMetadataState, setScanMetadataState] = useState<{
+    key: string;
+    rows: PhotoMetadata[];
+  }>({ key: "", rows: [] });
+  const [isLoadingMetadata, setIsLoadingMetadata] = useState<boolean>(false);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const [selectedScanPhoto, setSelectedScanPhoto] =
+    useState<GlobalScanRankedPhoto | null>(null);
+  const [downloadingScanPhotoId, setDownloadingScanPhotoId] = useState<
+    string | null
+  >(null);
+  const [downloadAlert, setDownloadAlert] = useState<{
+    type: "loading" | "success" | "error";
+    message: string;
+  } | null>(null);
+  const [inAppFallback, setInAppFallback] =
+    useState<InAppFallbackPhoto | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
 
   const [pendingWhatsAppUrl, setPendingWhatsAppUrl] = useState<string | null>(
     null,
@@ -197,6 +243,297 @@ export default function HomeClient({
     activeUserEmail,
   ]);
 
+  const availableDatesForScanLocation = useMemo(() => {
+    if (!scanLocation) return [];
+
+    const needle = scanLocation.toLowerCase();
+    const dates = sessions
+      .filter((s) => s.location?.trim().toLowerCase().includes(needle))
+      .map((s) => s.session_date?.substring(0, 10))
+      .filter(Boolean) as string[];
+
+    return Array.from(new Set(dates)).sort((a, b) => b.localeCompare(a));
+  }, [sessions, scanLocation]);
+
+  const scanTargetSessions = useMemo(() => {
+    if (scanScopeMode === "idle") return [];
+    if (scanScopeMode === "global") return sessions;
+
+    const locNeedle = scanLocation.trim().toLowerCase();
+    return sessions.filter((s) => {
+      const matchLoc =
+        !locNeedle || s.location?.trim().toLowerCase().includes(locNeedle);
+      const matchDate =
+        !scanDate || s.session_date?.substring(0, 10) === scanDate;
+      return matchLoc && matchDate;
+    });
+  }, [sessions, scanScopeMode, scanLocation, scanDate]);
+
+  const targetScopeKey = useMemo(() => {
+    if (!scanResult || scanScopeMode === "idle") return "";
+    if (scanScopeMode === "global") {
+      return `GLOBAL::${JSON.stringify(scanResult)}`;
+    }
+    const ids = scanTargetSessions
+      .map((s) => s.id)
+      .sort((a, b) => a - b)
+      .join(",");
+    return `SCOPED::${ids}`;
+  }, [scanResult, scanScopeMode, scanTargetSessions]);
+
+  const scanTargetSessionsById = useMemo(
+    () => new Map(scanTargetSessions.map((s) => [s.id, s])),
+    [scanTargetSessions],
+  );
+
+  useEffect(() => {
+    if (!scanResult || scanScopeMode === "idle") return;
+    if (!targetScopeKey || scanMetadataState.key === targetScopeKey) return;
+
+    const client = supabase;
+    if (!client) return;
+    if (scanScopeMode === "scoped" && scanTargetSessions.length === 0) return;
+
+    let isCancelled = false;
+
+    async function fetchScopedPhotoMetadata() {
+      try {
+        setIsLoadingMetadata(true);
+        setMetadataError(null);
+
+        const rows: PhotoMetadata[] = [];
+
+        if (scanScopeMode === "global") {
+          const orFilter = buildSupabaseScanOrFilter(scanResult!);
+          if (orFilter) {
+            for (let page = 0; page < MAX_GLOBAL_SCAN_PAGES; page += 1) {
+              const from = page * SUPABASE_PAGE_SIZE;
+              const { data, error } = await client!
+                .from("photos")
+                .select(PHOTO_METADATA_COLUMNS)
+                .or(orFilter)
+                .order("id", { ascending: false })
+                .range(from, from + SUPABASE_PAGE_SIZE - 1);
+
+              if (error) throw error;
+
+              const batch = (data || []) as PhotoMetadata[];
+              rows.push(...batch);
+              if (batch.length < SUPABASE_PAGE_SIZE) break;
+            }
+          }
+        } else {
+          const sessionIds = scanTargetSessions.map((s) => s.id);
+          const chunkSize = 100;
+
+          for (let start = 0; start < sessionIds.length; start += chunkSize) {
+            const idChunk = sessionIds.slice(start, start + chunkSize);
+
+            for (let page = 0; ; page += 1) {
+              const from = page * SUPABASE_PAGE_SIZE;
+              const { data, error } = await client!
+                .from("photos")
+                .select(PHOTO_METADATA_COLUMNS)
+                .in("session_id", idChunk)
+                .order("id", { ascending: true })
+                .range(from, from + SUPABASE_PAGE_SIZE - 1);
+
+              if (error) throw error;
+
+              const batch = (data || []) as PhotoMetadata[];
+              rows.push(...batch);
+              if (batch.length < SUPABASE_PAGE_SIZE) break;
+            }
+          }
+        }
+
+        if (!isCancelled) {
+          setScanMetadataState({ key: targetScopeKey, rows });
+        }
+      } catch (err) {
+        console.error("Gagal memuat metadata foto scan:", err);
+        if (!isCancelled) {
+          setMetadataError(
+            err instanceof Error
+              ? err.message
+              : "Gagal mengambil data foto untuk pencarian AI.",
+          );
+        }
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingMetadata(false);
+        }
+      }
+    }
+
+    fetchScopedPhotoMetadata();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [
+    scanResult,
+    scanScopeMode,
+    scanMetadataState.key,
+    targetScopeKey,
+    scanTargetSessions,
+  ]);
+
+  const effectiveMetadataError =
+    !supabase && scanResult && scanScopeMode !== "idle"
+      ? "Konfigurasi Supabase belum tersedia."
+      : metadataError;
+
+  const globalScanResults = useMemo(() => {
+    if (!scanResult || scanScopeMode === "idle") return [];
+    return rankGlobalPhotosByScan(
+      scanMetadataState.rows,
+      scanTargetSessionsById,
+      scanResult,
+    );
+  }, [
+    scanResult,
+    scanScopeMode,
+    scanMetadataState.rows,
+    scanTargetSessionsById,
+  ]);
+
+  const matchedEventSummaries = useMemo<ScanMatchedEventSummary[]>(() => {
+    const map = new Map<string, ScanMatchedEventSummary>();
+
+    for (const item of globalScanResults) {
+      const location = item.session.location?.trim() || "Lokasi Hunting";
+      const date = item.session.session_date?.slice(0, 10) || "";
+      const key = `${location.toLowerCase()}::${date}`;
+      const existing = map.get(key);
+
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { location, date, count: 1 });
+      }
+    }
+
+    return Array.from(map.values());
+  }, [globalScanResults]);
+
+  const scanScopeLabel = useMemo(() => {
+    if (scanScopeMode === "idle") {
+      return "Menunggu pilih Event & Tanggal";
+    }
+    if (scanScopeMode === "global") {
+      return `🌐 Global • Semua Event & Tanggal (${scanTargetSessions.length} sesi)`;
+    }
+    if (scanLocation && scanDate) {
+      return `📍 ${scanLocation} • 📅 ${scanDate} (${scanTargetSessions.length} sesi)`;
+    }
+    if (scanLocation) {
+      return `📍 ${scanLocation} • Semua Tanggal (${scanTargetSessions.length} sesi)`;
+    }
+    return `📅 ${scanDate} (${scanTargetSessions.length} sesi)`;
+  }, [
+    scanScopeMode,
+    scanLocation,
+    scanDate,
+    scanTargetSessions.length,
+  ]);
+
+  const selectedScanIndex = useMemo(() => {
+    if (!selectedScanPhoto) return -1;
+    return globalScanResults.findIndex(
+      (item) =>
+        item.session.id === selectedScanPhoto.session.id &&
+        item.metadata.id === selectedScanPhoto.metadata.id,
+    );
+  }, [selectedScanPhoto, globalScanResults]);
+
+  const goToPreviousScanPhoto = useCallback(() => {
+    if (selectedScanIndex <= 0) return;
+    setSelectedScanPhoto(globalScanResults[selectedScanIndex - 1]);
+  }, [selectedScanIndex, globalScanResults]);
+
+  const goToNextScanPhoto = useCallback(() => {
+    if (
+      selectedScanIndex < 0 ||
+      selectedScanIndex >= globalScanResults.length - 1
+    ) {
+      return;
+    }
+    setSelectedScanPhoto(globalScanResults[selectedScanIndex + 1]);
+  }, [selectedScanIndex, globalScanResults]);
+
+  useEffect(() => {
+    if (!selectedScanPhoto) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedScanPhoto(null);
+      } else if (event.key === "ArrowLeft") {
+        goToPreviousScanPhoto();
+      } else if (event.key === "ArrowRight") {
+        goToNextScanPhoto();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedScanPhoto, goToPreviousScanPhoto, goToNextScanPhoto]);
+
+  async function handleDownloadScanPhoto(item: GlobalScanRankedPhoto) {
+    if (downloadingScanPhotoId) return;
+
+    const filename = item.photo.name || "photo.jpg";
+
+    try {
+      setDownloadingScanPhotoId(item.photo.id);
+      setDownloadAlert({
+        type: "loading",
+        message: `Sedang mengunduh ${filename}... Mohon tunggu sebentar.`,
+      });
+
+      const outcome = await downloadPhotoCrossPlatform(item.photo, {
+        allowShareSheet: true,
+      });
+
+      if (outcome.status === "cancelled") {
+        setDownloadAlert(null);
+        return;
+      }
+
+      if (outcome.status === "inapp-fallback") {
+        setDownloadAlert(null);
+        setInAppFallback({
+          name: filename,
+          inlineUrl: outcome.inlineUrl,
+          downloadUrl: outcome.downloadUrl,
+        });
+        return;
+      }
+
+      setDownloadAlert({
+        type: "success",
+        message:
+          outcome.status === "shared"
+            ? `Silakan pilih "Simpan Gambar" di menu bagikan untuk ${filename}!`
+            : `Berhasil mengunduh ${filename}!`,
+      });
+      window.setTimeout(() => {
+        setDownloadAlert((prev) => (prev?.type === "success" ? null : prev));
+      }, 3000);
+    } catch (err) {
+      console.error("Download global scan error:", err);
+      setDownloadAlert({
+        type: "error",
+        message: "Gagal mengunduh foto. Silakan coba kembali.",
+      });
+      window.setTimeout(() => {
+        setDownloadAlert((prev) => (prev?.type === "error" ? null : prev));
+      }, 4000);
+    } finally {
+      setDownloadingScanPhotoId(null);
+    }
+  }
+
   return (
     <main className="min-h-screen w-full bg-[#100E17] px-4 py-6 pb-28 text-white sm:px-8 lg:px-12">
       <div className="flex min-h-screen w-full flex-col">
@@ -219,6 +556,10 @@ export default function HomeClient({
             </Link>
           </div>
         </header>
+
+        <div className="mt-4">
+          <InAppBrowserBanner compact />
+        </div>
 
         {/* Filter Card Container */}
         <section className="my-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-4 shadow-xl sm:p-6">
@@ -300,15 +641,322 @@ export default function HomeClient({
             </div>
           </div>
 
-          {/* Tombol Cari */}
-          <button
-            type="button"
-            onClick={() => setIsSearchTriggered(true)}
-            className="flex w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-[#7B4FE0] py-3 text-sm font-bold text-white shadow-lg shadow-[#7B4FE0]/25 transition-all hover:bg-[#683ec9] sm:text-base"
-          >
-            <span>🔍</span> Cari Folder Sesi
-          </button>
+          {/* Tombol Cari & Scan AI Global */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setIsSearchTriggered(true)}
+              className="flex w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl bg-[#7B4FE0] py-3 text-sm font-bold text-white shadow-lg shadow-[#7B4FE0]/25 transition-all hover:bg-[#683ec9] sm:text-base"
+            >
+              <span>🔍</span> Cari Folder Sesi
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsScanOpen((prev) => !prev)}
+              className={`flex w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border py-3 text-sm font-bold transition-all sm:text-base ${
+                isScanOpen || scanResult
+                  ? "border-[#7B4FE0] bg-[#7B4FE0]/20 text-white shadow-lg shadow-[#7B4FE0]/20"
+                  : "border-[#7B4FE0]/50 bg-[#100E17] text-[#D9CBFF] hover:border-[#7B4FE0] hover:text-white"
+              }`}
+            >
+              <span>📷</span>{" "}
+              {selectedLocation && selectedDate
+                ? `Scan Motor (${selectedLocation})`
+                : selectedLocation
+                  ? `Scan Motor (${selectedLocation})`
+                  : "Scan Motor Global (AI)"}
+            </button>
+          </div>
+
+          {(isScanOpen || scanResult) && (
+            <div className="mt-4">
+              <VehicleScanPanel
+                scanResult={scanResult}
+                matchedCount={globalScanResults.length}
+                scopeBadge={scanScopeLabel}
+                isMatchingResults={isLoadingMetadata}
+                isScopePending={scanScopeMode === "idle"}
+                matchedEvents={
+                  scanScopeMode === "global" ||
+                  (scanScopeMode === "scoped" && !scanDate)
+                    ? matchedEventSummaries
+                    : undefined
+                }
+                onScanComplete={(result) => {
+                  setScanResult(result);
+                  setIsScanOpen(true);
+                  setSelectedScanPhoto(null);
+                  setMetadataError(null);
+                  if (selectedLocation && selectedDate) {
+                    setScanLocation(selectedLocation);
+                    setScanDate(selectedDate);
+                    setScanScopeMode("scoped");
+                  } else {
+                    setScanLocation(selectedLocation);
+                    setScanDate("");
+                    setScanScopeMode("idle");
+                  }
+                }}
+                onClearScan={() => {
+                  setScanResult(null);
+                  setScanScopeMode("idle");
+                  setScanLocation("");
+                  setScanDate("");
+                  setSelectedScanPhoto(null);
+                  setMetadataError(null);
+                }}
+                afterResultSlot={
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-white sm:text-sm">
+                          📅 Langkah 2: Pilih Event &amp; Tanggal untuk
+                          Mencocokkan Foto
+                        </p>
+                        <p className="text-[11px] text-[#AAA1B8]">
+                          Pilih lokasi event dan tanggal hunting agar foto
+                          langsung dicocokkan ke sesi tersebut, atau cari
+                          global ke semua event.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <label className="text-[11px] font-bold text-[#AAA1B8]">
+                        📍 Pilih Lokasi / Event
+                        <select
+                          value={scanLocation}
+                          onChange={(event) => {
+                            const nextLoc = event.target.value;
+                            setScanLocation(nextLoc);
+                            setScanDate("");
+                            setScanScopeMode("idle");
+                            setSelectedScanPhoto(null);
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0]"
+                        >
+                          <option value="">-- Pilih Event / Lokasi --</option>
+                          {availableLocations.map((loc) => (
+                            <option key={loc} value={loc}>
+                              {loc}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="text-[11px] font-bold text-[#AAA1B8]">
+                        📅 Pilih Tanggal Hunting
+                        <select
+                          value={scanDate}
+                          disabled={!scanLocation}
+                          onChange={(event) => {
+                            const nextDate = event.target.value;
+                            setSelectedScanPhoto(null);
+                            if (nextDate === "__ALL_DATES__") {
+                              setScanDate("");
+                              setScanScopeMode("scoped");
+                            } else if (nextDate) {
+                              setScanDate(nextDate);
+                              setScanScopeMode("scoped");
+                            } else {
+                              setScanDate("");
+                              setScanScopeMode("idle");
+                            }
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="">
+                            {!scanLocation
+                              ? "Pilih Event terlebih dahulu"
+                              : availableDatesForScanLocation.length === 0
+                                ? "Belum ada tanggal di event ini"
+                                : "-- Pilih Tanggal --"}
+                          </option>
+                          {scanLocation &&
+                            availableDatesForScanLocation.length > 0 && (
+                              <option value="__ALL_DATES__">
+                                Semua Tanggal ({scanLocation})
+                              </option>
+                            )}
+                          {availableDatesForScanLocation.map((date) => {
+                            const pretty = formatSessionDayDate(date);
+                            return (
+                              <option key={date} value={date}>
+                                {pretty ? `${date} (${pretty})` : date}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </label>
+
+                      <div className="flex flex-wrap items-end gap-2">
+                        {scanLocation && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedScanPhoto(null);
+                              setScanScopeMode("scoped");
+                            }}
+                            className="flex-1 rounded-lg bg-[#7B4FE0] px-3 py-2 text-xs font-bold text-white shadow-md shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9]"
+                          >
+                            {scanDate
+                              ? `🔍 Cocokkan (${scanDate})`
+                              : `🔍 Cocokkan Semua Tanggal`}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScanLocation("");
+                            setScanDate("");
+                            setSelectedScanPhoto(null);
+                            setScanScopeMode("global");
+                          }}
+                          className={`flex-1 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                            scanScopeMode === "global"
+                              ? "border-[#7B4FE0] bg-[#7B4FE0] text-white"
+                              : "border-[#7B4FE0]/50 bg-[#181520] text-[#D9CBFF] hover:border-[#7B4FE0] hover:text-white"
+                          }`}
+                        >
+                          🌐 Cari Global (Semua Event)
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                }
+              />
+            </div>
+          )}
         </section>
+
+        {/* Hasil Scan AI Global / Event (baru tampil setelah Event & Tanggal atau Global dipilih) */}
+        {scanResult && scanScopeMode !== "idle" && (
+          <section className="mb-8 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  Hasil Scan Foto Motor
+                </h2>
+                <p className="text-[11px] text-[#AAA1B8] sm:text-xs">
+                  Cakupan:{" "}
+                  <strong className="text-[#D9CBFF]">{scanScopeLabel}</strong> —
+                  diurutkan 100% paling cocok ke bawah.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setScanResult(null);
+                  setScanScopeMode("idle");
+                  setScanLocation("");
+                  setScanDate("");
+                  setSelectedScanPhoto(null);
+                  setMetadataError(null);
+                }}
+                className="text-xs font-bold text-[#FFB4A2] hover:underline"
+              >
+                Tutup Hasil Scan
+              </button>
+            </div>
+
+            {isLoadingMetadata ? (
+              <div className="rounded-2xl border border-[#302A3A] bg-[#181520] py-12 text-center text-xs text-[#AAA1B8]">
+                Sedang mencocokkan motor di {scanTargetSessions.length} sesi
+                fotografer...
+              </div>
+            ) : effectiveMetadataError ? (
+              <div className="rounded-2xl border border-rose-500/40 bg-[#181520] px-5 py-8 text-center">
+                <p className="text-sm font-bold text-rose-200">
+                  Gagal Memuat Data Foto
+                </p>
+                <p className="mt-1 text-xs text-[#AAA1B8]">
+                  {effectiveMetadataError}
+                </p>
+              </div>
+            ) : globalScanResults.length === 0 ? (
+              <div className="rounded-2xl border border-[#302A3A] bg-[#181520] py-12 text-center">
+                <p className="text-sm font-bold text-white">
+                  Belum ditemukan foto yang cocok
+                </p>
+                <p className="mt-1 text-xs text-[#AAA1B8]">
+                  Coba pilih tanggal/event lain atau klik{" "}
+                  <strong className="text-[#D9CBFF]">
+                    Cari Global (Semua Event)
+                  </strong>
+                  .
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {globalScanResults.map((item) => {
+                  const formattedSessionDate = formatSessionDayDate(
+                    item.session.session_date,
+                  );
+                  const igHandle = item.session.instagram_link
+                    ?.replace(/^@/, "")
+                    .trim();
+
+                  return (
+                    <div
+                      key={`${item.session.id}-${item.metadata.id}`}
+                      onClick={() => setSelectedScanPhoto(item)}
+                      className="group cursor-pointer overflow-hidden rounded-xl border border-[#302A3A] bg-[#181520] shadow-md transition-all hover:border-[#7B4FE0]"
+                    >
+                      <div className="relative aspect-square w-full bg-[#0F172A] p-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={getPhotoImageUrl(item.photo, 800)}
+                          alt={item.photo.name || "Foto"}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-105"
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.src = `https://drive.google.com/thumbnail?id=${item.photo.id}&sz=w800`;
+                          }}
+                        />
+
+                        <div
+                          className={`pointer-events-none absolute left-1.5 top-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold backdrop-blur-sm ${
+                            item.matchPercent === 100
+                              ? "border-emerald-400/50 bg-emerald-950/85 text-emerald-200"
+                              : "border-[#7B4FE0]/50 bg-[#181520]/85 text-[#D9CBFF]"
+                          }`}
+                        >
+                          {item.matchPercent}%
+                        </div>
+
+                        {item.metadata.plate_number && (
+                          <div className="pointer-events-none absolute right-1.5 top-1.5 max-w-[65%] truncate rounded-md border border-white/15 bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-[#D9CBFF] backdrop-blur-sm">
+                            {item.metadata.plate_number}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-0.5 border-t border-[#302A3A] p-2.5 text-left">
+                        <p className="truncate text-xs font-bold text-white">
+                          📍 {item.session.location}
+                        </p>
+                        <p className="truncate text-[10px] font-medium text-[#D9CBFF]">
+                          📅{" "}
+                          {formattedSessionDate ||
+                            item.session.session_date?.slice(0, 10) ||
+                            "Tanggal tidak tersedia"}
+                        </p>
+                        <p className="truncate text-[10px] text-[#AAA1B8]">
+                          {item.metadata.bike_model || "Motor"}
+                          {igHandle ? ` • @${igHandle}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Daftar Sesi Fotografer */}
         {shouldShowSessions && (
@@ -445,6 +1093,232 @@ export default function HomeClient({
       </div>
 
       <BottomNav active="home" />
+
+      {downloadAlert && (
+        <div className="fixed left-1/2 top-4 z-[60] w-[92%] max-w-md -translate-x-1/2">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-bold shadow-2xl backdrop-blur-xl sm:text-sm ${
+              downloadAlert.type === "loading"
+                ? "border-[#7B4FE0] bg-[#181520]/95 text-[#D9CBFF]"
+                : downloadAlert.type === "success"
+                  ? "border-emerald-500/60 bg-emerald-950/95 text-emerald-200"
+                  : "border-rose-500/60 bg-rose-950/95 text-rose-200"
+            }`}
+          >
+            <span>{downloadAlert.message}</span>
+            {downloadAlert.type !== "loading" && (
+              <button
+                type="button"
+                onClick={() => setDownloadAlert(null)}
+                className="shrink-0 text-white/70 hover:text-white"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Preview Foto Hasil Scan Global */}
+      {selectedScanPhoto && (
+        <div
+          onClick={() => setSelectedScanPhoto(null)}
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/95 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto flex min-h-full max-w-xl flex-col justify-center gap-3 py-2"
+          >
+            <div className="flex w-full items-center justify-between gap-3 text-white">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-xs font-bold sm:text-sm">
+                  {selectedScanPhoto.photo.name}
+                </span>
+                {selectedScanIndex >= 0 && globalScanResults.length > 0 && (
+                  <span className="shrink-0 rounded-full border border-[#302A3A] bg-[#181520] px-2 py-0.5 text-[10px] font-bold text-[#AAA1B8]">
+                    {selectedScanIndex + 1} / {globalScanResults.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedScanPhoto(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/5 text-xl font-bold text-white transition hover:text-[#7B4FE0]"
+                aria-label="Tutup modal foto"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              className="relative flex w-full items-center justify-center overflow-hidden rounded-xl bg-[#0F172A]"
+              onTouchStart={(event) => {
+                swipeStartXRef.current = event.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(event) => {
+                const startX = swipeStartXRef.current;
+                swipeStartXRef.current = null;
+                if (startX === null) return;
+                const endX = event.changedTouches[0]?.clientX;
+                if (typeof endX !== "number") return;
+                const diff = endX - startX;
+                if (diff > 50) goToPreviousScanPhoto();
+                else if (diff < -50) goToNextScanPhoto();
+              }}
+            >
+              {selectedScanIndex > 0 && (
+                <button
+                  type="button"
+                  onClick={goToPreviousScanPhoto}
+                  aria-label="Foto sebelumnya"
+                  className="absolute left-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-xl font-bold text-white backdrop-blur-sm transition hover:border-[#7B4FE0] hover:bg-[#7B4FE0]"
+                >
+                  ‹
+                </button>
+              )}
+
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={getPhotoImageUrl(selectedScanPhoto.photo, 1200)}
+                alt={selectedScanPhoto.photo.name}
+                referrerPolicy="no-referrer"
+                className="max-h-[62vh] w-full object-contain"
+                onError={(e) => {
+                  e.currentTarget.src = `https://drive.google.com/thumbnail?id=${selectedScanPhoto.photo.id}&sz=w1200`;
+                }}
+              />
+
+              {selectedScanIndex >= 0 &&
+                selectedScanIndex < globalScanResults.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={goToNextScanPhoto}
+                    aria-label="Foto berikutnya"
+                    className="absolute right-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-xl font-bold text-white backdrop-blur-sm transition hover:border-[#7B4FE0] hover:bg-[#7B4FE0]"
+                  >
+                    ›
+                  </button>
+                )}
+            </div>
+
+            <div className="w-full rounded-2xl border border-[#302A3A] bg-[#181520] p-4 shadow-2xl">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-white sm:text-sm">
+                    📍 {selectedScanPhoto.session.location}
+                  </p>
+                  <p className="text-[11px] font-medium text-[#D9CBFF]">
+                    📅{" "}
+                    {formatSessionDayDate(selectedScanPhoto.session.session_date) ||
+                      selectedScanPhoto.session.session_date?.slice(0, 10) ||
+                      "Tanggal tidak tersedia"}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                    Cocok {selectedScanPhoto.matchPercent}%
+                  </span>
+                  {selectedScanPhoto.metadata.exif_time && (
+                    <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
+                      ⏰ EXIF {selectedScanPhoto.metadata.exif_time}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mb-4 grid grid-cols-2 gap-2.5 text-left">
+                <div className="rounded-xl border border-[#302A3A] bg-[#100E17] p-2.5">
+                  <span className="block text-[10px] font-medium text-[#AAA1B8]">
+                    🪪 Plat Nomor
+                  </span>
+                  <span className="mt-0.5 block text-xs font-bold text-white sm:text-sm">
+                    {selectedScanPhoto.metadata.plate_number || "Belum terdeteksi"}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-[#302A3A] bg-[#100E17] p-2.5">
+                  <span className="block text-[10px] font-medium text-[#AAA1B8]">
+                    🏍️ Motor / Kendaraan
+                  </span>
+                  <span className="mt-0.5 block text-xs font-bold text-white sm:text-sm">
+                    {selectedScanPhoto.metadata.bike_model || "-"}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-[#302A3A] bg-[#100E17] p-2.5">
+                  <span className="block text-[10px] font-medium text-[#AAA1B8]">
+                    🎨 Warna Motor
+                  </span>
+                  <span className="mt-0.5 block text-xs font-bold text-white sm:text-sm">
+                    {selectedScanPhoto.metadata.bike_color || "-"}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-[#302A3A] bg-[#100E17] p-2.5">
+                  <span className="block text-[10px] font-medium text-[#AAA1B8]">
+                    🧥 Baju / Jaket
+                  </span>
+                  <span className="mt-0.5 block text-xs font-bold text-white sm:text-sm">
+                    {selectedScanPhoto.metadata.jacket_color || "-"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {normalizeWhatsAppNumber(selectedScanPhoto.session.whatsapp_number) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const waNum = normalizeWhatsAppNumber(
+                        selectedScanPhoto.session.whatsapp_number,
+                      );
+                      const msg = buildWhatsAppMessage({
+                        sessionLocation: selectedScanPhoto.session.location,
+                        sessionDate: selectedScanPhoto.session.session_date,
+                        instagramLink: selectedScanPhoto.session.instagram_link,
+                        photos: [
+                          {
+                            id: selectedScanPhoto.photo.id,
+                            webViewLink: selectedScanPhoto.photo.webViewLink,
+                            name: selectedScanPhoto.photo.name,
+                          },
+                        ],
+                      });
+                      setPendingWhatsAppUrl(
+                        `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`,
+                      );
+                    }}
+                    className="block w-full rounded-xl bg-[#25D366] py-3 text-sm font-bold text-white shadow-lg shadow-[#25D366]/30 transition-all hover:bg-[#1ebc5c] sm:text-base"
+                  >
+                    Kirim ke WhatsApp 💬
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleDownloadScanPhoto(selectedScanPhoto)}
+                  disabled={downloadingScanPhotoId === selectedScanPhoto.photo.id}
+                  className="block w-full rounded-xl bg-[#7B4FE0] py-3 text-sm font-bold text-white shadow-lg shadow-[#7B4FE0]/30 transition-all hover:bg-[#683ec9] disabled:cursor-not-allowed disabled:opacity-70 sm:text-base"
+                >
+                  {downloadingScanPhotoId === selectedScanPhoto.photo.id
+                    ? "Sedang mengunduh... ⏳"
+                    : "Unduh Foto HD ⬇️"}
+                </button>
+
+                <Link
+                  href={`/session/${selectedScanPhoto.session.id}`}
+                  className="block w-full rounded-xl border border-[#302A3A] bg-[#100E17] py-2.5 text-center text-xs font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white sm:text-sm"
+                >
+                  Buka Folder Sesi Fotografer ›
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <InAppDownloadFallbackModal
+        fallback={inAppFallback}
+        onClose={() => setInAppFallback(null)}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingWhatsAppUrl)}
