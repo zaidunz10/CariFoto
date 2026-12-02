@@ -157,6 +157,7 @@ export default function LiveChatWidget({
   const activeSessionIdRef = useRef<number | null>(null);
   const lastHandledNonceRef = useRef<number>(0);
   const attemptedMissingSessionsRef = useRef<Set<number>>(new Set());
+  const hasFetchedAllSessionsRef = useRef(false);
 
   const allSessions = useMemo(() => {
     const map = new Map<number, Session>();
@@ -295,6 +296,47 @@ export default function LiveChatWidget({
       isCancelled = true;
     };
   }, [allMessages, allSessions]);
+
+  // On /session/[id] (where only 1 session is passed via props), lazily fetch all sessions
+  // when the rider opens the Inbox or New Chat picker so they can switch to other photographers.
+  useEffect(() => {
+    const client = supabase;
+    if (
+      !client ||
+      !isOpen ||
+      viewMode !== "inbox" ||
+      sessions.length > 1 ||
+      hasFetchedAllSessionsRef.current
+    ) {
+      return;
+    }
+
+    hasFetchedAllSessionsRef.current = true;
+    let isCancelled = false;
+
+    client
+      .from("sessions")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200)
+      .then(({ data, error }) => {
+        if (isCancelled || error || !data) {
+          if (!isCancelled) hasFetchedAllSessionsRef.current = false;
+          return;
+        }
+        setExtraSessions((prev) => {
+          const next = { ...prev };
+          for (const item of data as Session[]) {
+            next[Number(item.id)] = item;
+          }
+          return next;
+        });
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [isOpen, viewMode, sessions.length]);
 
   const markSessionRead = useCallback(
     (sessionId: number, explicitTsMs?: number) => {
@@ -773,8 +815,7 @@ export default function LiveChatWidget({
         .reduce((sum, t) => sum + t.unreadCount, 0)
     : totalUnreadCount;
 
-  const canShowInboxButton =
-    !activeSessionId || threadSummaries.length > 1 || otherUnreadCount > 0;
+  const canShowInboxButton = true;
 
   const floatingAlertKey = latestUnreadThread
     ? `${latestUnreadThread.sessionId}-${latestUnreadThread.lastMessageTimestampMs}`
@@ -836,14 +877,20 @@ export default function LiveChatWidget({
                     </span>
                   )}
                 </button>
-              ) : viewMode === "inbox" && isPickingNewChat && threadSummaries.length > 0 ? (
+              ) : viewMode === "inbox" &&
+                ((isPickingNewChat && threadSummaries.length > 0) ||
+                  (!threadSummaries.length && Boolean(activeSessionId))) ? (
                 <button
                   type="button"
                   onClick={() => {
-                    setIsPickingNewChat(false);
-                    setSessionSearchQuery("");
+                    if (isPickingNewChat && threadSummaries.length > 0) {
+                      setIsPickingNewChat(false);
+                      setSessionSearchQuery("");
+                    } else if (activeSessionId) {
+                      openSessionThread(activeSessionId);
+                    }
                   }}
-                  aria-label="Kembali ke daftar chat"
+                  aria-label="Kembali"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-white/80 transition hover:bg-white/15 hover:text-white"
                 >
                   <svg
