@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   collectUniqueFilterOptions,
+  extractDriveFileId,
   extractFolderId,
   filterAndRankPhotos,
   getBikeModelMatchScore,
   getCandidateMatchScore,
   getModelFamilySearchTerms,
+  getPermanentDrivePhotoUrl,
   getPhotoImageUrl,
   getPlateMatchScore,
   matchesPlateQuery,
@@ -29,6 +31,22 @@ import {
   buildDriveDownloadUrl,
   detectInAppBrowser,
 } from "../lib/client-download";
+import {
+  buildChatThreadSummaries,
+  buildLiveChatSignalForPhotos,
+  doesMessageBelongToThread,
+  extractCopyablePaymentTargets,
+  formatMessagePreviewText,
+  isValidChatId,
+  mergeRealtimeChatMessage,
+  parseChatPhotoAttachment,
+  parseWhatsAppBoldSegments,
+} from "../lib/chat";
+import {
+  buildChatStorageObjectPath,
+  isSupportedChatImageFile,
+  normalizeChatImageFilename,
+} from "../lib/chat-upload";
 import {
   buildWhatsAppMessage,
   formatSessionDayDate,
@@ -69,7 +87,7 @@ test("getPhotoImageUrl updates size suffix or falls back to drive thumbnail", ()
   );
   assert.equal(
     getPhotoImageUrl({ id: "abc123" }, 800),
-    "https://drive.google.com/thumbnail?id=abc123&sz=w800",
+    "https://lh3.googleusercontent.com/d/abc123=s800",
   );
 });
 
@@ -512,4 +530,394 @@ test("in-app browser detection and Chrome intent URLs handle Instagram Android/i
     buildDriveDownloadUrl("abc123", "DSC_0578.JPG", true),
     "/api/drive-download?id=abc123&name=DSC_0578.JPG&inline=1",
   );
+});
+
+test("live chat helpers filter threads and reconcile realtime messages", () => {
+  assert.equal(isValidChatId("rider_abc123"), true);
+  assert.equal(isValidChatId("   "), false);
+  assert.equal(isValidChatId(null), false);
+
+  const activeSession = { id: 465, photographer_id: "zdnsyh10@gmail.com" };
+  const myRiderId = "rider_m1abc_xyz";
+
+  assert.equal(
+    doesMessageBelongToThread(
+      {
+        id: 1,
+        session_id: 465,
+        sender_type: "RIDER",
+        sender_name: "Rider Sunmori",
+        sender_id: myRiderId,
+        receiver_id: "zdnsyh10@gmail.com",
+        message_text: "Halo kak",
+        photo_url: null,
+        created_at: "2026-12-01T01:00:00.000Z",
+      },
+      activeSession,
+      myRiderId,
+    ),
+    true,
+  );
+
+  assert.equal(
+    doesMessageBelongToThread(
+      {
+        id: 2,
+        session_id: 465,
+        sender_type: "PHOTOGRAPHER",
+        sender_name: "Fotografer",
+        sender_id: "zdnsyh10@gmail.com",
+        receiver_id: myRiderId,
+        message_text: "Siap kak!",
+        photo_url: null,
+        created_at: "2026-12-01T01:00:05.000Z",
+      },
+      activeSession,
+      myRiderId,
+    ),
+    true,
+  );
+
+  // Different session or different rider must be excluded
+  assert.equal(
+    doesMessageBelongToThread(
+      {
+        id: 3,
+        session_id: 999,
+        sender_type: "PHOTOGRAPHER",
+        sender_name: "Fotografer",
+        sender_id: "zdnsyh10@gmail.com",
+        receiver_id: myRiderId,
+        message_text: "Salah sesi",
+      },
+      activeSession,
+      myRiderId,
+    ),
+    false,
+  );
+
+  assert.equal(
+    doesMessageBelongToThread(
+      {
+        id: 4,
+        session_id: 465,
+        sender_type: "RIDER",
+        sender_name: "Rider Lain",
+        sender_id: "rider_other",
+        receiver_id: "zdnsyh10@gmail.com",
+        message_text: "Pesan orang lain",
+      },
+      activeSession,
+      myRiderId,
+    ),
+    false,
+  );
+
+  // Optimistic reconciliation + chronological order + ID deduplication
+  const optimisticMsg = {
+    id: "temp_1",
+    session_id: 465,
+    sender_type: "RIDER" as const,
+    sender_name: "Rider Sunmori",
+    sender_id: myRiderId,
+    receiver_id: "zdnsyh10@gmail.com",
+    message_text: "Mau foto DSC_0578",
+    photo_url: "https://lh3.googleusercontent.com/d/abc123=s800",
+    created_at: "2026-12-01T01:00:00.000Z",
+  };
+  const confirmedMsg = {
+    ...optimisticMsg,
+    id: 101,
+    created_at: "2026-12-01T01:00:01.000Z",
+  };
+  const replyMsg = {
+    id: 102,
+    session_id: 465,
+    sender_type: "PHOTOGRAPHER" as const,
+    sender_name: "Zaidun",
+    sender_id: "zdnsyh10@gmail.com",
+    receiver_id: myRiderId,
+    message_text: "File ready kak",
+    photo_url: null,
+    created_at: "2026-12-01T01:00:04.000Z",
+  };
+
+  let merged = mergeRealtimeChatMessage([optimisticMsg], confirmedMsg);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, 101);
+
+  merged = mergeRealtimeChatMessage(merged, replyMsg);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1].sender_type, "PHOTOGRAPHER");
+
+  // Duplicate delivery of same ID should not create duplicates
+  merged = mergeRealtimeChatMessage(merged, {
+    ...replyMsg,
+    message_text: "File ready kak (edited)",
+  });
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1].message_text, "File ready kak (edited)");
+});
+
+test("parseChatPhotoAttachment converts Google Drive viewer & doc URLs to direct CDN previews and filenames", () => {
+  const driveDocUrl =
+    "https://drive.google.com/file/d/1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q/view#doc=IMG_8211.JPG";
+  assert.equal(
+    extractDriveFileId(driveDocUrl),
+    "1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q",
+  );
+  assert.equal(
+    getPermanentDrivePhotoUrl("1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q", 800),
+    "https://lh3.googleusercontent.com/d/1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q=s800",
+  );
+
+  const parsedDoc = parseChatPhotoAttachment(driveDocUrl, "📄 IMG_8211.JPG");
+  assert.ok(parsedDoc);
+  assert.equal(parsedDoc.driveFileId, "1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q");
+  assert.equal(parsedDoc.filename, "IMG_8211.JPG");
+  assert.equal(
+    parsedDoc.previewUrl,
+    "https://lh3.googleusercontent.com/d/1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q=s800",
+  );
+  assert.equal(
+    parsedDoc.fullPreviewUrl,
+    "https://lh3.googleusercontent.com/d/1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q=s1600",
+  );
+  assert.ok(
+    parsedDoc.fallbackPreviewUrls.includes(
+      "/api/drive-download?id=1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q&name=IMG_8211.JPG&inline=1",
+    ),
+  );
+
+  const openQueryUrl = "https://drive.google.com/open?id=xyz987ABC";
+  const parsedQuery = parseChatPhotoAttachment(
+    openQueryUrl,
+    "Ini fotonya DSC_0100.JPG",
+  );
+  assert.ok(parsedQuery);
+  assert.equal(parsedQuery.driveFileId, "xyz987ABC");
+  assert.equal(parsedQuery.filename, "DSC_0100.JPG");
+
+  const directUrl = "https://cdn.example.com/uploads/rider-photo.jpg";
+  const parsedDirect = parseChatPhotoAttachment(directUrl, "Lampiran");
+  assert.ok(parsedDirect);
+  assert.equal(parsedDirect.driveFileId, null);
+  assert.equal(parsedDirect.previewUrl, directUrl);
+
+  const waInApp = detectInAppBrowser(
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 Mobile/21C62 WhatsApp/2.24.1",
+  );
+  assert.equal(waInApp.isInApp, true);
+  assert.equal(waInApp.appName, "WhatsApp");
+});
+
+test("buildChatThreadSummaries groups multi-session messages by photographer with unread counts", () => {
+  const sessions = [
+    {
+      id: 700,
+      location: "Ciwidey",
+      instagram_link: "NTPROJECT72",
+      photographer_id: "nt@example.com",
+    },
+    {
+      id: 463,
+      location: "Ciwidey",
+      instagram_link: "zaidun_photo",
+      photographer_id: "zdnsyh10@gmail.com",
+    },
+  ];
+
+  const messages = [
+    {
+      id: 10,
+      session_id: 700,
+      sender_type: "RIDER" as const,
+      sender_name: "zaidun",
+      sender_id: "rider_1",
+      receiver_id: "nt@example.com",
+      message_text: "Halo min",
+      photo_url: null,
+      created_at: "2026-12-01T08:00:00.000Z",
+    },
+    {
+      id: 11,
+      session_id: 463,
+      sender_type: "RIDER" as const,
+      sender_name: "zaidun",
+      sender_id: "rider_1",
+      receiver_id: "zdnsyh10@gmail.com",
+      message_text: "Halo kak",
+      photo_url: null,
+      created_at: "2026-12-01T08:10:00.000Z",
+    },
+    {
+      id: 12,
+      session_id: 463,
+      sender_type: "PHOTOGRAPHER" as const,
+      sender_name: "zdn syh",
+      sender_id: "zdnsyh10@gmail.com",
+      receiver_id: "rider_1",
+      message_text: "📄 IMG_8211.JPG",
+      photo_url:
+        "https://drive.google.com/file/d/1n-l5bb_T6FiKVDDFPmJ6UNsgJiCPRB4q/view#doc=IMG_8211.JPG",
+      created_at: "2026-12-01T08:29:00.000Z",
+    },
+    {
+      id: 13,
+      session_id: 999,
+      sender_type: "PHOTOGRAPHER" as const,
+      sender_name: "Bang Sunmori",
+      sender_id: "sunmori@example.com",
+      receiver_id: "rider_1",
+      message_text: "Ready HD ya kak",
+      photo_url: null,
+      created_at: "2026-12-01T08:15:00.000Z",
+    },
+  ];
+
+  // When on Global Inbox (no activeViewedSessionId), latest reply (session 463 zdn syh) sorts first
+  const inbox = buildChatThreadSummaries(messages, sessions, {}, null);
+  assert.equal(inbox.length, 3);
+  assert.equal(inbox[0].sessionId, 463);
+  assert.equal(inbox[0].photographerLabel, "zdn syh (@zaidun_photo)");
+  assert.equal(inbox[0].unreadCount, 1);
+  assert.equal(formatMessagePreviewText(inbox[0].lastMessage), "📷 IMG_8211.JPG");
+
+  // Session missing from initial sessions prop still appears cleanly with photographer name
+  assert.equal(inbox[1].sessionId, 999);
+  assert.equal(inbox[1].photographerLabel, "Bang Sunmori");
+  assert.equal(inbox[1].unreadCount, 1);
+
+  assert.equal(inbox[2].sessionId, 700);
+  assert.equal(inbox[2].unreadCount, 0);
+
+  // Actively viewing session 463 suppresses unread count on 463 while preserving 999 unread
+  const whileViewing463 = buildChatThreadSummaries(messages, sessions, {}, 463);
+  assert.equal(whileViewing463[0].unreadCount, 0);
+  assert.equal(whileViewing463[1].unreadCount, 1);
+
+  assert.equal(buildLiveChatSignalForPhotos([], 463), null);
+
+  const singleSignal = buildLiveChatSignalForPhotos(
+    [{ id: "abc111", name: "IMG_0007.JPG" }],
+    {
+      sessionId: 463,
+      sessionLocation: "Ciwidey",
+      sessionDate: "2026-12-01",
+      instagramLink: "zaidun_photo",
+      currentSubfolder: "08.00 - 09.00",
+    },
+  );
+  assert.ok(singleSignal);
+  assert.equal(singleSignal.photoCount, 1);
+  assert.equal(
+    singleSignal.photoUrl,
+    "https://lh3.googleusercontent.com/d/abc111=s800",
+  );
+  assert.equal(
+    singleSignal.prefillText,
+    buildWhatsAppMessage({
+      sessionLocation: "Ciwidey",
+      sessionDate: "2026-12-01",
+      instagramLink: "zaidun_photo",
+      currentSubfolder: "08.00 - 09.00",
+      photos: [{ id: "abc111", name: "IMG_0007.JPG" }],
+    }),
+  );
+
+  const multiSignal = buildLiveChatSignalForPhotos(
+    [
+      { id: "abc111", name: "IMG_0007.JPG" },
+      { id: "def222", name: "IMG_0012.JPG" },
+      { id: "ghi333", name: "IMG_0018.JPG" },
+    ],
+    {
+      sessionId: 463,
+      sessionLocation: "Ciwidey",
+      sessionDate: "2026-12-01",
+      instagramLink: "zaidun_photo",
+    },
+  );
+  assert.ok(multiSignal);
+  assert.equal(multiSignal.sessionId, 463);
+  assert.equal(multiSignal.photoCount, 3);
+  assert.equal(
+    multiSignal.photoUrl,
+    "https://lh3.googleusercontent.com/d/abc111=s800",
+  );
+  assert.equal(
+    multiSignal.prefillText,
+    buildWhatsAppMessage({
+      sessionLocation: "Ciwidey",
+      sessionDate: "2026-12-01",
+      instagramLink: "zaidun_photo",
+      photos: [
+        { id: "abc111", name: "IMG_0007.JPG" },
+        { id: "def222", name: "IMG_0012.JPG" },
+        { id: "ghi333", name: "IMG_0018.JPG" },
+      ],
+    }),
+  );
+
+  const paymentReply =
+    "Halo Kak! 📸\n\n💰 *Daftar Harga Foto Resmi:*\n• 1 Foto: Rp 20.000\n\n💳 *Informasi Pembayaran:*\n• Bank: BCA\n• No. Rekening: 123456789\n• Bank: BRI\n• No. Rekening: 0123.01.004567.53.2\n• DANA: 0812-3456-7890\n• Atas Nama: Zidan Syahid";
+  const extractedTargets = extractCopyablePaymentTargets(paymentReply);
+  assert.deepEqual(extractedTargets, [
+    { label: "No. Rek (BCA)", value: "123456789" },
+    { label: "No. Rek (BRI)", value: "012301004567532" },
+    { label: "DANA", value: "081234567890" },
+  ]);
+
+  assert.deepEqual(
+    parseWhatsAppBoldSegments("Lokasi: *Ciwidey* jam *08.00*"),
+    [
+      { text: "Lokasi: ", bold: false },
+      { text: "Ciwidey", bold: true },
+      { text: " jam ", bold: false },
+      { text: "08.00", bold: true },
+    ],
+  );
+});
+
+test("chat image upload helpers validate files, normalize filenames, and parse inline/storage URLs", () => {
+  assert.equal(
+    isSupportedChatImageFile({ name: "bukti-tf.png", type: "image/png" }),
+    true,
+  );
+  assert.equal(
+    isSupportedChatImageFile({ name: "photo.HEIC", type: "" }),
+    true,
+  );
+  assert.equal(
+    isSupportedChatImageFile({ name: "notes.pdf", type: "application/pdf" }),
+    false,
+  );
+
+  assert.equal(normalizeChatImageFilename("Bukti Transfer.png"), "Bukti Transfer.jpg");
+  assert.equal(
+    buildChatStorageObjectPath(599, "rider_abc", "Bukti BCA.png", 1700000000),
+    "599/rider_abc/1700000000-Bukti_BCA.jpg",
+  );
+
+  const inlineParsed = parseChatPhotoAttachment(
+    "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    "📷 bukti-bca.jpg",
+  );
+  assert.ok(inlineParsed);
+  assert.equal(inlineParsed.driveFileId, null);
+  assert.equal(inlineParsed.filename, "bukti-bca.jpg");
+  assert.equal(
+    formatMessagePreviewText({
+      photo_url: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      message_text: "📷 bukti-bca.jpg",
+    }),
+    "📷 bukti-bca.jpg",
+  );
+
+  const storageParsed = parseChatPhotoAttachment(
+    "https://example.supabase.co/storage/v1/object/public/chat-images/599/rider_1/1700-bukti.jpg",
+    "Ini bukti transfernya kak",
+  );
+  assert.ok(storageParsed);
+  assert.equal(storageParsed.filename, "1700-bukti.jpg");
 });

@@ -33,6 +33,8 @@ export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
     appName = "TikTok";
   } else if (/\bLine\//i.test(ua)) {
     appName = "LINE";
+  } else if (/\bWhatsApp\b/i.test(ua)) {
+    appName = "WhatsApp";
   } else if (/\bMicroMessenger\b/i.test(ua)) {
     appName = "WeChat";
   }
@@ -87,35 +89,14 @@ function triggerAnchorDownload(href: string, filename: string) {
   link.remove();
 }
 
-/**
- * Downloads a photo across desktop, mobile browsers, and restricted in-app browsers like Instagram.
- * Inside in-app WebViews (where blob: downloads fail), attempts Web Share API with files first,
- * then falls back to direct HTTP download (Android) and returns inline URLs for manual save/browser escape.
- */
-export async function downloadPhotoCrossPlatform(
-  photo: Pick<DriveItem, "id" | "name">,
+async function finishBlobDownload(
+  blob: Blob,
+  filename: string,
+  downloadUrl: string,
+  inlineUrl: string,
+  inApp: InAppBrowserInfo,
   options?: { allowShareSheet?: boolean },
 ): Promise<DownloadPhotoResult> {
-  const filename = sanitizeDownloadFilename(photo.name);
-  const downloadUrl = buildDriveDownloadUrl(photo.id, filename, false);
-  const inlineUrl = buildDriveDownloadUrl(photo.id, filename, true);
-  const inApp = detectInAppBrowser(
-    typeof navigator !== "undefined" ? navigator.userAgent : "",
-  );
-
-  const response = await fetch(downloadUrl);
-  if (!response.ok) {
-    const errorData = (await response.json().catch(() => null)) as {
-      detail?: string;
-      error?: string;
-    } | null;
-    throw new Error(
-      `${filename}: ${errorData?.detail || errorData?.error || response.statusText}`,
-    );
-  }
-
-  const blob = await response.blob();
-
   if (!inApp.isInApp) {
     const blobUrl = URL.createObjectURL(blob);
     triggerAnchorDownload(blobUrl, filename);
@@ -149,11 +130,103 @@ export async function downloadPhotoCrossPlatform(
     }
   }
 
-  // Fallback for Instagram / WebView: use direct HTTP URL (never blob:),
-  // and signal UI to offer Chrome/Safari escape or tap-and-hold image save.
   if (inApp.isAndroid) {
     triggerAnchorDownload(downloadUrl, filename);
   }
 
   return { status: "inapp-fallback", downloadUrl, inlineUrl };
+}
+
+/**
+ * Downloads a photo across desktop, mobile browsers, and restricted in-app browsers like Instagram.
+ * Inside in-app WebViews (where blob: downloads fail), attempts Web Share API with files first,
+ * then falls back to direct HTTP download (Android) and returns inline URLs for manual save/browser escape.
+ */
+export async function downloadPhotoCrossPlatform(
+  photo: Pick<DriveItem, "id" | "name">,
+  options?: { allowShareSheet?: boolean },
+): Promise<DownloadPhotoResult> {
+  const filename = sanitizeDownloadFilename(photo.name);
+  const downloadUrl = buildDriveDownloadUrl(photo.id, filename, false);
+  const inlineUrl = buildDriveDownloadUrl(photo.id, filename, true);
+  const inApp = detectInAppBrowser(
+    typeof navigator !== "undefined" ? navigator.userAgent : "",
+  );
+
+  const response = await fetch(downloadUrl);
+  if (!response.ok) {
+    const errorData = (await response.json().catch(() => null)) as {
+      detail?: string;
+      error?: string;
+    } | null;
+    throw new Error(
+      `${filename}: ${errorData?.detail || errorData?.error || response.statusText}`,
+    );
+  }
+
+  const blob = await response.blob();
+  return finishBlobDownload(blob, filename, downloadUrl, inlineUrl, inApp, options);
+}
+
+/**
+ * Downloads a direct non-Drive image URL without leaving the current page.
+ */
+export async function downloadDirectImageUrlCrossPlatform(
+  imageUrl: string,
+  fileName?: string | null,
+  options?: { allowShareSheet?: boolean },
+): Promise<DownloadPhotoResult> {
+  const filename = sanitizeDownloadFilename(fileName);
+  const inApp = detectInAppBrowser(
+    typeof navigator !== "undefined" ? navigator.userAgent : "",
+  );
+
+  try {
+    const response = await fetch(imageUrl);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    return finishBlobDownload(blob, filename, imageUrl, imageUrl, inApp, options);
+  } catch {
+    return {
+      status: "inapp-fallback",
+      downloadUrl: imageUrl,
+      inlineUrl: imageUrl,
+    };
+  }
+}
+
+/**
+ * Copies text to clipboard using Clipboard API with a textarea execCommand fallback
+ * so copying still works in restricted mobile WebViews or non-HTTPS dev origins.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text || typeof window === "undefined") return false;
+
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    return copied;
+  } catch {
+    return false;
+  }
 }

@@ -42,3 +42,15 @@ export interface PhotoFilters {
   exifTimeFrom: string;
   exifTimeTo: string;
 }
+
+export interface ChatMessage {
+  id?: number | string;
+  session_id: number;
+  sender_type: "RIDER" | "PHOTOGRAPHER";
+  sender_name: string;
+  sender_id: string;
+  receiver_id?: string | null;
+  message_text: string;
+  photo_url?: string | null;
+  created_at?: string;
+}

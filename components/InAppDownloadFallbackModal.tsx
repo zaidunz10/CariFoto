@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { useInAppBrowserInfo } from "@/components/InAppBrowserBanner";
-import { buildAndroidChromeIntentUrl } from "@/lib/client-download";
+import {
+  buildAndroidChromeIntentUrl,
+  copyTextToClipboard,
+} from "@/lib/client-download";
 
 export interface InAppFallbackPhoto {
   name: string;
@@ -31,11 +34,11 @@ export default function InAppDownloadFallbackModal({
 
   async function handleCopyUrl() {
     if (typeof window === "undefined") return;
-    try {
-      await navigator.clipboard.writeText(window.location.href);
+    const ok = await copyTextToClipboard(window.location.href);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       setCopied(false);
     }
   }

@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import {
   buildAndroidChromeIntentUrl,
+  copyTextToClipboard,
   detectInAppBrowser,
   type InAppBrowserInfo,
 } from "@/lib/client-download";
@@ -59,11 +60,11 @@ export default function InAppBrowserBanner({
 
   async function handleCopyCurrentUrl() {
     if (typeof window === "undefined") return;
-    try {
-      await navigator.clipboard.writeText(window.location.href);
+    const ok = await copyTextToClipboard(window.location.href);
+    if (ok) {
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
+    } else {
       setCopiedLink(false);
     }
   }

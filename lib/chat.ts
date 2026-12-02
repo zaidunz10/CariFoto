@@ -1,0 +1,585 @@
+import {
+  extractDriveFileId,
+  getPermanentDrivePhotoUrl,
+  sanitizeDownloadFilename,
+} from "./drive";
+import type { ChatMessage, DriveItem, Session } from "./types";
+import { buildWhatsAppMessage } from "./whatsapp";
+
+export const RIDER_ID_STORAGE_KEY = "carifoto_rider_sender_id";
+export const RIDER_NAME_STORAGE_KEY = "carifoto_rider_name";
+export const RIDER_READ_TIMESTAMPS_KEY = "carifoto_chat_read_at_v1";
+
+const SAFE_CHAT_ID_REGEX = /^[a-zA-Z0-9_-]{3,80}$/;
+
+export function isValidChatId(value?: string | null): value is string {
+  return Boolean(value && SAFE_CHAT_ID_REGEX.test(value));
+}
+
+export function generateGuestRiderId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `rider_${crypto.randomUUID().replace(/-/g, "")}`;
+  }
+  const rand = Math.random().toString(36).slice(2, 12);
+  const ts = Date.now().toString(36);
+  return `rider_${ts}_${rand}`;
+}
+
+export function getOrCreateGuestRiderId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const existing = window.localStorage.getItem(RIDER_ID_STORAGE_KEY);
+    if (isValidChatId(existing)) return existing;
+    const created = generateGuestRiderId();
+    window.localStorage.setItem(RIDER_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return generateGuestRiderId();
+  }
+}
+
+export function getStoredRiderName(): string {
+  if (typeof window === "undefined") return "Rider";
+  try {
+    const saved = window.localStorage.getItem(RIDER_NAME_STORAGE_KEY)?.trim();
+    return saved || "Rider";
+  } catch {
+    return "Rider";
+  }
+}
+
+export function saveStoredRiderName(name: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const cleaned = name.trim().slice(0, 50);
+    if (cleaned) {
+      window.localStorage.setItem(RIDER_NAME_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(RIDER_NAME_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted WebViews
+  }
+}
+
+export function getStoredReadTimestamps(): Record<number, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(RIDER_READ_TIMESTAMPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const normalized: Record<number, number> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      const id = Number(key);
+      const ts = Number(value);
+      if (Number.isInteger(id) && id > 0 && Number.isFinite(ts) && ts > 0) {
+        normalized[id] = ts;
+      }
+    }
+    return normalized;
+  } catch {
+    return {};
+  }
+}
+
+export function saveSessionReadTimestamp(
+  sessionId: number,
+  timestampMs: number = Date.now(),
+): Record<number, number> {
+  const current = getStoredReadTimestamps();
+  const nextValue = Math.max(current[sessionId] || 0, timestampMs);
+  const next = { ...current, [sessionId]: nextValue };
+
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        RIDER_READ_TIMESTAMPS_KEY,
+        JSON.stringify(next),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Checks whether an incoming Realtime message belongs to the active rider <-> session thread.
+ */
+export function doesMessageBelongToThread(
+  msg: ChatMessage,
+  activeSession: Pick<Session, "id" | "photographer_id"> | null,
+  riderId: string,
+): boolean {
+  if (!activeSession || !riderId) return false;
+  if (Number(msg.session_id) !== Number(activeSession.id)) return false;
+  return msg.sender_id === riderId || msg.receiver_id === riderId;
+}
+
+/**
+ * Merges an incoming or confirmed message into the thread chronologically,
+ * deduplicating by database ID and reconciling optimistic temp messages.
+ */
+export function mergeRealtimeChatMessage(
+  existing: ChatMessage[],
+  incoming: ChatMessage,
+): ChatMessage[] {
+  const next = [...existing];
+
+  if (incoming.id !== undefined && incoming.id !== null) {
+    const existingByIdIdx = next.findIndex(
+      (item) => String(item.id) === String(incoming.id),
+    );
+    if (existingByIdIdx !== -1) {
+      next[existingByIdIdx] = incoming;
+      return sortMessagesChronologically(next);
+    }
+  }
+
+  const optimisticIdx = next.findIndex(
+    (item) =>
+      typeof item.id === "string" &&
+      item.id.startsWith("temp_") &&
+      item.sender_id === incoming.sender_id &&
+      item.sender_type === incoming.sender_type &&
+      Number(item.session_id) === Number(incoming.session_id) &&
+      item.message_text === incoming.message_text &&
+      (item.photo_url || null) === (incoming.photo_url || null),
+  );
+
+  if (optimisticIdx !== -1) {
+    next[optimisticIdx] = incoming;
+  } else {
+    next.push(incoming);
+  }
+
+  return sortMessagesChronologically(next);
+}
+
+function sortMessagesChronologically(messages: ChatMessage[]): ChatMessage[] {
+  return [...messages].sort((a, b) => {
+    const timeA = a.created_at ? Date.parse(a.created_at) : 0;
+    const timeB = b.created_at ? Date.parse(b.created_at) : 0;
+    if (timeA !== timeB) return timeA - timeB;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  });
+}
+
+export interface ChatPhotoAttachment {
+  originalUrl: string;
+  driveFileId: string | null;
+  filename: string;
+  previewUrl: string;
+  fallbackPreviewUrls: string[];
+  fullPreviewUrl: string;
+  fullFallbackUrls: string[];
+  isEphemeralDriveStorageUrl: boolean;
+}
+
+function extractFilenameFromHashOrQuery(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl, "https://carifoto.local");
+    const hash = parsed.hash?.replace(/^#/, "") || "";
+    if (hash) {
+      const hashParams = new URLSearchParams(hash);
+      const docName = hashParams.get("doc") || hashParams.get("name");
+      if (docName?.trim()) return docName.trim();
+    }
+
+    const queryName =
+      parsed.searchParams.get("name") ||
+      parsed.searchParams.get("fileName") ||
+      parsed.searchParams.get("filename");
+    if (queryName?.trim()) return queryName.trim();
+  } catch {
+    const hashMatch = rawUrl.match(/#doc=([^&]+)/i);
+    if (hashMatch?.[1]) {
+      try {
+        return decodeURIComponent(hashMatch[1]).trim();
+      } catch {
+        return hashMatch[1].trim();
+      }
+    }
+  }
+  return null;
+}
+
+function extractFilenameFromMessageText(messageText?: string | null): string | null {
+  if (!messageText) return null;
+  const match = messageText.match(
+    /([^\s/\\]+\.(?:jpe?g|png|webp|heic|dng|cr2|cr3|nef|arw))/i,
+  );
+  return match?.[1]?.trim() || null;
+}
+
+/**
+ * Normalizes any chat photo_url (including Drive viewer URLs like
+ * `https://drive.google.com/file/d/{id}/view#doc=IMG_8211.JPG`) into direct image
+ * preview URLs, fallbacks, and a clean filename for direct in-chat HD downloads.
+ */
+export function parseChatPhotoAttachment(
+  photoUrl?: string | null,
+  messageText?: string | null,
+): ChatPhotoAttachment | null {
+  const trimmedUrl = photoUrl?.trim();
+  if (!trimmedUrl) return null;
+
+  if (trimmedUrl.startsWith("data:image/")) {
+    const textName = extractFilenameFromMessageText(messageText);
+    const filename = sanitizeDownloadFilename(textName || "CariFoto-gambar.jpg");
+    return {
+      originalUrl: trimmedUrl,
+      driveFileId: null,
+      filename,
+      previewUrl: trimmedUrl,
+      fallbackPreviewUrls: [],
+      fullPreviewUrl: trimmedUrl,
+      fullFallbackUrls: [],
+      isEphemeralDriveStorageUrl: false,
+    };
+  }
+
+  const driveFileId = extractDriveFileId(trimmedUrl);
+  let pathFilename: string | null = null;
+  if (!driveFileId) {
+    try {
+      const parsedPath = new URL(trimmedUrl, "https://carifoto.local").pathname;
+      const lastSeg = decodeURIComponent(parsedPath.split("/").pop() || "");
+      if (/\.(?:jpe?g|png|webp|heic)$/i.test(lastSeg)) {
+        pathFilename = lastSeg;
+      }
+    } catch {
+      pathFilename = null;
+    }
+  }
+
+  const rawFilename =
+    extractFilenameFromHashOrQuery(trimmedUrl) ||
+    extractFilenameFromMessageText(messageText) ||
+    pathFilename;
+  const filename = sanitizeDownloadFilename(
+    rawFilename ||
+      (driveFileId ? `CariFoto-${driveFileId.slice(0, 8)}.jpg` : "CariFoto.jpg"),
+  );
+
+  if (driveFileId) {
+    const inlineDownloadUrl = `/api/drive-download?id=${encodeURIComponent(driveFileId)}&name=${encodeURIComponent(filename)}&inline=1`;
+    return {
+      originalUrl: trimmedUrl,
+      driveFileId,
+      filename,
+      previewUrl: getPermanentDrivePhotoUrl(driveFileId, 800),
+      fallbackPreviewUrls: [
+        `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w800`,
+        inlineDownloadUrl,
+      ],
+      fullPreviewUrl: getPermanentDrivePhotoUrl(driveFileId, 1600),
+      fullFallbackUrls: [
+        inlineDownloadUrl,
+        `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w1600`,
+      ],
+      isEphemeralDriveStorageUrl: false,
+    };
+  }
+
+  return {
+    originalUrl: trimmedUrl,
+    driveFileId: null,
+    filename,
+    previewUrl: trimmedUrl,
+    fallbackPreviewUrls: [],
+    fullPreviewUrl: trimmedUrl,
+    fullFallbackUrls: [],
+    isEphemeralDriveStorageUrl: trimmedUrl.includes(
+      "googleusercontent.com/drive-storage/",
+    ),
+  };
+}
+
+export interface ChatThreadSummary {
+  sessionId: number;
+  session: Session | null;
+  photographerLabel: string;
+  sessionSubtitle: string;
+  lastMessage: ChatMessage;
+  lastMessageTimestampMs: number;
+  unreadCount: number;
+  totalMessages: number;
+}
+
+export function getMessageTimestampMs(msg: Pick<ChatMessage, "created_at">): number {
+  if (!msg.created_at) return 0;
+  const parsed = Date.parse(msg.created_at);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function formatMessagePreviewText(
+  msg: Pick<ChatMessage, "message_text" | "photo_url">,
+): string {
+  const trimmed = msg.message_text?.trim() || "";
+  if (msg.photo_url) {
+    const attachment = parseChatPhotoAttachment(msg.photo_url, trimmed);
+    if (
+      !trimmed ||
+      trimmed === "(Mengirim lampiran foto)" ||
+      trimmed === attachment?.filename ||
+      trimmed === `📄 ${attachment?.filename}` ||
+      trimmed === `📷 ${attachment?.filename}`
+    ) {
+      return `📷 ${attachment?.filename || "Foto"}`;
+    }
+    return `📷 ${trimmed}`;
+  }
+  return trimmed || "Pesan baru";
+}
+
+/**
+ * Groups all rider messages across sessions into sorted inbox summaries so the
+ * global Live Chat view always shows which photographer sent a reply and unread counts.
+ */
+export function buildChatThreadSummaries(
+  messages: ChatMessage[],
+  sessions: Session[],
+  readTimestamps: Record<number, number>,
+  activeViewedSessionId?: number | null,
+): ChatThreadSummary[] {
+  const sessionsById = new Map<number, Session>(
+    sessions.map((s) => [Number(s.id), s]),
+  );
+  const grouped = new Map<number, ChatMessage[]>();
+
+  for (const msg of messages) {
+    const sid = Number(msg.session_id);
+    if (!Number.isFinite(sid) || sid <= 0) continue;
+    const list = grouped.get(sid);
+    if (list) {
+      list.push(msg);
+    } else {
+      grouped.set(sid, [msg]);
+    }
+  }
+
+  const summaries: ChatThreadSummary[] = [];
+
+  for (const [sessionId, rawThread] of grouped.entries()) {
+    const thread = sortMessagesChronologically(rawThread);
+    const lastMessage = thread[thread.length - 1];
+    if (!lastMessage) continue;
+
+    const session = sessionsById.get(sessionId) || null;
+    const lastPhotographerMsg = [...thread]
+      .reverse()
+      .find(
+        (m) => m.sender_type === "PHOTOGRAPHER" && Boolean(m.sender_name?.trim()),
+      );
+
+    const igHandle = session?.instagram_link?.replace(/^@/, "").trim();
+    const photographerName = lastPhotographerMsg?.sender_name?.trim();
+    const photographerLabel = photographerName
+      ? igHandle &&
+        photographerName.toLowerCase() !== igHandle.toLowerCase()
+        ? `${photographerName} (@${igHandle})`
+        : photographerName
+      : igHandle
+        ? `@${igHandle}`
+        : session?.location || `Fotografer Sesi #${sessionId}`;
+
+    const sessionSubtitle = session
+      ? `${session.location}${igHandle && !photographerLabel.includes(`@${igHandle}`) ? ` • @${igHandle}` : ""}`
+      : `Sesi #${sessionId}`;
+
+    const lastReadMs = readTimestamps[sessionId] || 0;
+    const isCurrentlyViewing =
+      activeViewedSessionId !== null &&
+      activeViewedSessionId !== undefined &&
+      Number(activeViewedSessionId) === sessionId;
+
+    let unreadCount = 0;
+    if (!isCurrentlyViewing) {
+      for (const msg of thread) {
+        if (msg.sender_type !== "PHOTOGRAPHER") continue;
+        const ts = getMessageTimestampMs(msg);
+        if (ts === 0 ? lastReadMs === 0 : ts > lastReadMs) {
+          unreadCount += 1;
+        }
+      }
+    }
+
+    summaries.push({
+      sessionId,
+      session,
+      photographerLabel,
+      sessionSubtitle,
+      lastMessage,
+      lastMessageTimestampMs: getMessageTimestampMs(lastMessage),
+      unreadCount,
+      totalMessages: thread.length,
+    });
+  }
+
+  return summaries.sort(
+    (a, b) => b.lastMessageTimestampMs - a.lastMessageTimestampMs,
+  );
+}
+
+export interface LiveChatOpenSignal {
+  nonce: number;
+  sessionId?: number;
+  photoUrl?: string | null;
+  photoCount?: number;
+  prefillText?: string;
+}
+
+export interface LiveChatSessionContext {
+  sessionId?: number;
+  sessionLocation?: string | null;
+  sessionDate?: string | null;
+  instagramLink?: string | null;
+  currentSubfolder?: string;
+}
+
+export function buildLiveChatSignalForPhotos(
+  photos: Array<Pick<DriveItem, "id" | "name" | "webViewLink">>,
+  context?: number | LiveChatSessionContext,
+): LiveChatOpenSignal | null {
+  if (!photos.length) return null;
+
+  const resolvedContext: LiveChatSessionContext =
+    typeof context === "number" ? { sessionId: context } : context || {};
+
+  const first = photos[0];
+  const prefillText = buildWhatsAppMessage({
+    sessionLocation: resolvedContext.sessionLocation,
+    sessionDate: resolvedContext.sessionDate,
+    instagramLink: resolvedContext.instagramLink,
+    currentSubfolder: resolvedContext.currentSubfolder,
+    photos: photos.map((photo) => ({
+      id: photo.id,
+      webViewLink: photo.webViewLink,
+      name: photo.name,
+    })),
+  });
+
+  return {
+    nonce: Date.now(),
+    sessionId: resolvedContext.sessionId,
+    photoUrl: getPermanentDrivePhotoUrl(first.id, 800),
+    photoCount: photos.length,
+    prefillText,
+  };
+}
+
+export interface CopyablePaymentTarget {
+  label: string;
+  value: string;
+}
+
+/**
+ * Extracts bank account / e-wallet numbers from payment messages so riders
+ * can copy the account number in one tap.
+ */
+export function extractCopyablePaymentTargets(
+  text?: string | null,
+): CopyablePaymentTarget[] {
+  if (!text) return [];
+  const lines = text.split(/\r?\n/);
+  const seenValues = new Set<string>();
+  const targets: CopyablePaymentTarget[] = [];
+
+  let detectedBankName = "";
+
+  for (const rawLine of lines) {
+    const cleanLine = rawLine
+      .replace(/^[•\-*\s]+/, "")
+      .replace(/\*/g, "")
+      .trim();
+    if (!cleanLine) continue;
+
+    const bankLineMatch = cleanLine.match(
+      /^(?:bank|e-?wallet|metode)\s*[:=\-]\s*([a-zA-Z0-9\s]{2,25})$/i,
+    );
+    if (bankLineMatch?.[1]) {
+      detectedBankName = bankLineMatch[1].trim();
+      continue;
+    }
+
+    const explicitRekMatch = cleanLine.match(
+      /(?:no\.?\s*rek(?:ening)?|rekening|no\.?\s*va|virtual\s*account)\s*[:=\-]?\s*([0-9][0-9\s.-]{4,24}[0-9])/i,
+    );
+    if (explicitRekMatch?.[1]) {
+      const digits = explicitRekMatch[1].replace(/[\s.-]/g, "");
+      if (digits.length >= 6 && !seenValues.has(digits)) {
+        seenValues.add(digits);
+        targets.push({
+          label: detectedBankName
+            ? `No. Rek (${detectedBankName})`
+            : "No. Rekening",
+          value: digits,
+        });
+      }
+      continue;
+    }
+
+    const bankWithNumMatch = cleanLine.match(
+      /\b(bca|bri|bni|mandiri|bsi|cimb|danamon|permata|seabank|jago|jenius|dana|ovo|gopay|shopeepay|linkaja)\b(?:\s*(?:no\.?\s*rek(?:ening)?|rekening|syariah|va))?\s*[:=\-]?\s*([0-9][0-9\s-]{4,24}[0-9])/i,
+    );
+    if (bankWithNumMatch?.[1] && bankWithNumMatch?.[2]) {
+      const digits = bankWithNumMatch[2].replace(/[\s-]/g, "");
+      if (digits.length >= 6 && !seenValues.has(digits)) {
+        seenValues.add(digits);
+        targets.push({
+          label: bankWithNumMatch[1].toUpperCase(),
+          value: digits,
+        });
+      }
+    }
+  }
+
+  return targets;
+}
+
+export interface FormattedTextSegment {
+  text: string;
+  bold: boolean;
+}
+
+/**
+ * Parses simple WhatsApp-style `*bold*` markers into text segments.
+ */
+export function parseWhatsAppBoldSegments(
+  text: string,
+): FormattedTextSegment[] {
+  if (!text) return [];
+  const segments: FormattedTextSegment[] = [];
+  const regex = /\*([^*\n]+)\*/g;
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(regex)) {
+    const matchIndex = match.index ?? 0;
+    if (matchIndex > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, matchIndex), bold: false });
+    }
+    segments.push({ text: match[1], bold: true });
+    lastIndex = matchIndex + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), bold: false });
+  }
+
+  return segments.length > 0 ? segments : [{ text, bold: false }];
+}
+
+export function formatChatTime(isoString?: string): string {
+  if (!isoString) return "";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return new Intl.DateTimeFormat("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(parsed);
+}

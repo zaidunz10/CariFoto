@@ -79,7 +79,6 @@ export default function VehicleScanPanel({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [copiedJson, setCopiedJson] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -103,7 +102,6 @@ export default function VehicleScanPanel({
 
     setIsScanning(true);
     setScanError(null);
-    setCopiedJson(false);
 
     try {
       const compressed = await compressImageForScan(file);
@@ -147,35 +145,11 @@ export default function VehicleScanPanel({
 
   function handleReset() {
     setScanError(null);
-    setCopiedJson(false);
     setPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
     onClearScan();
-  }
-
-  const displayedJson =
-    scanResult && matchedEvents
-      ? {
-          ...scanResult,
-          matched_events: matchedEvents.map((item) => ({
-            event: item.location,
-            date: item.date || null,
-            photos: item.count,
-          })),
-        }
-      : scanResult;
-
-  async function handleCopyJson() {
-    if (!displayedJson) return;
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(displayedJson, null, 2));
-      setCopiedJson(true);
-      window.setTimeout(() => setCopiedJson(false), 2000);
-    } catch {
-      setCopiedJson(false);
-    }
   }
 
   const hasAnyDetectedField = Boolean(
@@ -195,7 +169,7 @@ export default function VehicleScanPanel({
               📷 Scan Foto Motor (AI)
             </span>
             <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
-              Auto JSON &amp; Ranking 100% ↓
+              Auto AI Scan &amp; Ranking 100% ↓
             </span>
             {scopeBadge && (
               <span className="rounded-full border border-sky-500/40 bg-sky-950/60 px-2.5 py-0.5 text-[10px] font-bold text-sky-200">
@@ -267,7 +241,7 @@ export default function VehicleScanPanel({
           )}
 
           <div
-            className={`space-y-2 ${previewUrl ? "lg:col-span-6" : "lg:col-span-8"}`}
+            className={`space-y-2 ${previewUrl ? "lg:col-span-10" : "lg:col-span-12"}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-[#D9CBFF]">
@@ -298,7 +272,7 @@ export default function VehicleScanPanel({
                   Plat Nomor
                 </span>
                 <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.plate_number || "null"}
+                  {scanResult.plate_number || "Belum terdeteksi"}
                 </span>
               </div>
               <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
@@ -306,7 +280,7 @@ export default function VehicleScanPanel({
                   Model Motor
                 </span>
                 <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.bike_model || "null"}
+                  {scanResult.bike_model || "Belum terdeteksi"}
                 </span>
               </div>
               <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
@@ -314,7 +288,7 @@ export default function VehicleScanPanel({
                   Warna Motor
                 </span>
                 <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.bike_color || "null"}
+                  {scanResult.bike_color || "Belum terdeteksi"}
                 </span>
               </div>
               <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
@@ -322,7 +296,7 @@ export default function VehicleScanPanel({
                   Warna Jaket
                 </span>
                 <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.jacket_color || "null"}
+                  {scanResult.jacket_color || "Tidak terlihat"}
                 </span>
               </div>
             </div>
@@ -343,24 +317,6 @@ export default function VehicleScanPanel({
                 ))}
               </div>
             )}
-          </div>
-
-          <div className="lg:col-span-4">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-[#AAA1B8]">
-                JSON Output
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyJson}
-                className="text-[10px] font-bold text-[#7B4FE0] hover:underline"
-              >
-                {copiedJson ? "Tersalin ✓" : "Salin JSON"}
-              </button>
-            </div>
-            <pre className="max-h-28 overflow-auto rounded-lg border border-[#302A3A] bg-[#181520] p-2 font-mono text-[10px] leading-relaxed text-[#D9CBFF]">
-              {JSON.stringify(displayedJson, null, 2)}
-            </pre>
           </div>
         </div>
       )}

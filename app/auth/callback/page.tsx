@@ -14,7 +14,9 @@ export default function AuthCallback() {
 
     async function verifyLogin() {
       const params = new URLSearchParams(window.location.search)
-      const nextPath = params.get('next') || '/'
+      const rawNext = params.get('next') || '/'
+      const nextPath =
+        rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/'
 
       if (!supabase) {
         router.replace('/')

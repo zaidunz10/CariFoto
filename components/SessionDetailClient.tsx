@@ -7,7 +7,11 @@ import InAppBrowserBanner from "@/components/InAppBrowserBanner";
 import InAppDownloadFallbackModal, {
   type InAppFallbackPhoto,
 } from "@/components/InAppDownloadFallbackModal";
+import LiveChatWidget, {
+  type LiveChatOpenSignal,
+} from "@/components/LiveChatWidget";
 import VehicleScanPanel from "@/components/VehicleScanPanel";
+import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import {
   detectInAppBrowser,
   downloadPhotoCrossPlatform,
@@ -112,6 +116,8 @@ export default function SessionDetailClient({
   } | null>(null);
   const [inAppFallback, setInAppFallback] =
     useState<InAppFallbackPhoto | null>(null);
+  const [chatOpenSignal, setChatOpenSignal] =
+    useState<LiveChatOpenSignal | null>(null);
 
   const initialRootFolderId = useMemo(
     () => extractFolderId(initialSession.drive_folder_id),
@@ -170,9 +176,35 @@ export default function SessionDetailClient({
   const selectionTimerRef = useRef<number | null>(null);
   const longPressTriggeredPhotoIdRef = useRef<string | null>(null);
   const swipeStartXRef = useRef<number | null>(null);
+  const folderRequestIdRef = useRef(0);
+  const downloadAlertTimerRef = useRef<number | null>(null);
+
+  const scheduleClearDownloadAlert = useCallback((delayMs: number) => {
+    if (downloadAlertTimerRef.current) {
+      window.clearTimeout(downloadAlertTimerRef.current);
+    }
+    downloadAlertTimerRef.current = window.setTimeout(() => {
+      setDownloadAlert(null);
+      downloadAlertTimerRef.current = null;
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (downloadAlertTimerRef.current) {
+        window.clearTimeout(downloadAlertTimerRef.current);
+      }
+      if (selectionTimerRef.current) {
+        window.clearTimeout(selectionTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadDriveFolderContent = useCallback(async (folderId: string) => {
+    const requestId = ++folderRequestIdRef.current;
+    setMultiSelectMode(false);
     setSelectedPhotoIds([]);
+    setSelectedPhoto(null);
     setScanResult(null);
     setIsScanMode(false);
     setDraftFilters(EMPTY_FILTERS);
@@ -182,6 +214,7 @@ export default function SessionDetailClient({
     setDriveError(null);
 
     const result = await fetchDriveFolderItems(folderId);
+    if (requestId !== folderRequestIdRef.current) return;
     setDriveFolders(result.folders);
     setDrivePhotos(result.photos);
     setDriveError(result.error);
@@ -191,10 +224,10 @@ export default function SessionDetailClient({
   useEffect(() => {
     if (!initialRootFolderId) return;
 
-    let isMounted = true;
+    const requestId = ++folderRequestIdRef.current;
 
     fetchDriveFolderItems(initialRootFolderId).then((result) => {
-      if (!isMounted) return;
+      if (requestId !== folderRequestIdRef.current) return;
       setDriveFolders(result.folders);
       setDrivePhotos(result.photos);
       setDriveError(result.error);
@@ -202,7 +235,7 @@ export default function SessionDetailClient({
     });
 
     return () => {
-      isMounted = false;
+      folderRequestIdRef.current += 1;
     };
   }, [initialRootFolderId]);
 
@@ -430,6 +463,11 @@ export default function SessionDetailClient({
     if (!photo) return;
 
     try {
+      if (downloadAlertTimerRef.current) {
+        window.clearTimeout(downloadAlertTimerRef.current);
+        downloadAlertTimerRef.current = null;
+      }
+
       setDownloadingSingleId(fileId);
       setDownloadAlert({
         type: "loading",
@@ -462,18 +500,14 @@ export default function SessionDetailClient({
             ? `Silakan pilih "Simpan Gambar" di menu bagikan untuk ${photo.name || "foto HD"}!`
             : `Berhasil mengunduh ${photo.name || "foto HD"}!`,
       });
-      window.setTimeout(() => {
-        setDownloadAlert((prev) => (prev?.type === "success" ? null : prev));
-      }, 3000);
+      scheduleClearDownloadAlert(3000);
     } catch (error) {
       console.error(error);
       setDownloadAlert({
         type: "error",
         message: "Gagal mengunduh foto. Silakan coba kembali.",
       });
-      window.setTimeout(() => {
-        setDownloadAlert((prev) => (prev?.type === "error" ? null : prev));
-      }, 4000);
+      scheduleClearDownloadAlert(4000);
     } finally {
       setDownloadingSingleId(null);
     }
@@ -501,10 +535,13 @@ export default function SessionDetailClient({
         type: "error",
         message: `Browser ${inApp.appName || "Instagram"} membatasi unduh banyak foto sekaligus. Buka di ${inApp.isAndroid ? "Chrome" : "Safari"} lewat panduan di atas, atau unduh satu per satu.`,
       });
-      window.setTimeout(() => {
-        setDownloadAlert((prev) => (prev?.type === "error" ? null : prev));
-      }, 6000);
+      scheduleClearDownloadAlert(6000);
       return;
+    }
+
+    if (downloadAlertTimerRef.current) {
+      window.clearTimeout(downloadAlertTimerRef.current);
+      downloadAlertTimerRef.current = null;
     }
 
     setDownloadProgress({
@@ -564,9 +601,7 @@ export default function SessionDetailClient({
       });
     }
 
-    window.setTimeout(() => {
-      setDownloadAlert(null);
-    }, 4000);
+    scheduleClearDownloadAlert(4000);
   }
 
   function openWhatsAppChat(photos: DriveItem[]) {
@@ -688,9 +723,7 @@ export default function SessionDetailClient({
     displayedPhotos.every((photo) => selectedPhotoIds.includes(photo.id));
 
   return (
-    <main
-      className={`min-h-screen w-full bg-[#100E17] px-3 py-3 pb-28 text-white sm:px-6 lg:px-8 ${multiSelectMode ? "pt-20" : ""}`}
-    >
+    <main className="min-h-screen w-full bg-[#100E17] px-3 py-3 pb-28 text-white sm:px-6 lg:px-8">
       {/* Floating Alert Status Download */}
       {downloadAlert && (
         <div className="fixed left-1/2 top-4 z-[60] w-[92%] max-w-md -translate-x-1/2">
@@ -733,7 +766,7 @@ export default function SessionDetailClient({
       <header
         className={
           multiSelectMode
-            ? "fixed left-0 right-0 top-0 z-50 border-b border-[#302A3A] bg-[#100E17]/95 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-xl"
+            ? "sticky top-0 z-50 mb-4 border-b border-[#302A3A] bg-[#100E17]/95 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-xl"
             : "sticky top-0 z-40 mb-4 border-b border-[#302A3A] bg-[#100E17]/95 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-xl"
         }
       >
@@ -831,6 +864,27 @@ export default function SessionDetailClient({
                     }
                   >
                     {whatsappSending ? "Mengirim..." : "Kirim WA"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosen = displayedPhotos.filter((photo) =>
+                        selectedPhotoIds.includes(photo.id),
+                      );
+                      const signal = buildLiveChatSignalForPhotos(chosen, {
+                        sessionId: session.id,
+                        sessionLocation: session.location,
+                        sessionDate: session.session_date,
+                        instagramLink: session.instagram_link,
+                        currentSubfolder:
+                          folderStack[folderStack.length - 1]?.name || "",
+                      });
+                      if (signal) setChatOpenSignal(signal);
+                    }}
+                    className="rounded-lg border border-[#7B4FE0]/60 bg-[#7B4FE0]/20 px-2 py-1.5 text-[9px] font-bold text-[#E6DDFF] transition hover:border-[#7B4FE0] hover:bg-[#7B4FE0] hover:text-white sm:text-[10px]"
+                  >
+                    Live Chat
                   </button>
 
                   <button
@@ -1091,7 +1145,7 @@ export default function SessionDetailClient({
               onClick={() => setIsSearchOpen(true)}
               className="font-bold text-[#7B4FE0] hover:underline"
             >
-              {isScanMode ? "Lihat JSON / Ubah" : "Ubah filter"}
+              {isScanMode ? "Ubah scan / filter" : "Ubah filter"}
             </button>
             <span className="text-[#302A3A]">|</span>
             <button
@@ -1256,6 +1310,8 @@ export default function SessionDetailClient({
                     className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-105"
                     loading="lazy"
                     onError={(e) => {
+                      if (e.currentTarget.dataset.fallbackApplied === "1") return;
+                      e.currentTarget.dataset.fallbackApplied = "1";
                       e.currentTarget.src = `https://drive.google.com/thumbnail?id=${photo.id}&sz=w800`;
                     }}
                   />
@@ -1353,11 +1409,14 @@ export default function SessionDetailClient({
 
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={selectedPhoto.id}
                 src={getPhotoImageUrl(selectedPhoto, 1200)}
                 alt={selectedPhoto.name}
                 referrerPolicy="no-referrer"
                 className="max-h-[65vh] w-full object-contain"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied === "1") return;
+                  e.currentTarget.dataset.fallbackApplied = "1";
                   e.currentTarget.src = `https://drive.google.com/thumbnail?id=${selectedPhoto.id}&sz=w1200`;
                 }}
               />
@@ -1463,6 +1522,27 @@ export default function SessionDetailClient({
                     ? "Sedang mengunduh... ⏳"
                     : "Unduh Foto HD ⬇️"}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetPhoto = selectedPhoto;
+                    setSelectedPhoto(null);
+                    const signal = buildLiveChatSignalForPhotos([targetPhoto], {
+                      sessionId: session.id,
+                      sessionLocation: session.location,
+                      sessionDate: session.session_date,
+                      instagramLink: session.instagram_link,
+                      currentSubfolder:
+                        folderStack[folderStack.length - 1]?.name || "",
+                    });
+                    if (signal) setChatOpenSignal(signal);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#7B4FE0]/50 bg-[#7B4FE0]/15 py-2.5 text-xs font-bold text-[#E6DDFF] transition hover:border-[#7B4FE0] hover:bg-[#7B4FE0]/25 sm:text-sm"
+                >
+                  <span>💬</span>
+                  <span>Tanya di Live Chat</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1497,6 +1577,13 @@ export default function SessionDetailClient({
             pendingUrl: undefined,
           }))
         }
+      />
+
+      <LiveChatWidget
+        sessions={[session]}
+        activeSessionId={session.id}
+        hasBottomNav={false}
+        externalOpenSignal={chatOpenSignal}
       />
     </main>
   );

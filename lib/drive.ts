@@ -21,6 +21,57 @@ export function extractFolderId(urlOrId?: string | null): string | null {
 }
 
 /**
+ * Extracts a Google Drive file ID from Drive viewer/share/CDN/download URLs.
+ */
+export function extractDriveFileId(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  const filePathMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (filePathMatch?.[1] && DRIVE_ID_REGEX.test(filePathMatch[1])) {
+    return filePathMatch[1];
+  }
+
+  const lh3Match = trimmed.match(
+    /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/i,
+  );
+  if (lh3Match?.[1] && DRIVE_ID_REGEX.test(lh3Match[1])) {
+    return lh3Match[1];
+  }
+
+  try {
+    const parsed = new URL(trimmed, "https://carifoto.local");
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "drive.google.com" ||
+      host === "docs.google.com" ||
+      host === "drive.usercontent.google.com" ||
+      parsed.pathname === "/api/drive-download"
+    ) {
+      const idParam = parsed.searchParams.get("id");
+      if (idParam && DRIVE_ID_REGEX.test(idParam)) {
+        return idParam;
+      }
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+
+  return null;
+}
+
+/**
+ * Builds a non-expiring Google Drive CDN image URL from a Drive file ID.
+ */
+export function getPermanentDrivePhotoUrl(
+  fileId: string,
+  size: number = 800,
+): string {
+  return `https://lh3.googleusercontent.com/d/${fileId}=s${size}`;
+}
+
+/**
  * Resolves a thumbnail URL for a Google Drive image item at the requested size.
  */
 export function getPhotoImageUrl(
@@ -30,7 +81,7 @@ export function getPhotoImageUrl(
   if (photo.thumbnailLink) {
     return photo.thumbnailLink.replace(/=s\d+.*$/, `=s${size}`);
   }
-  return `https://drive.google.com/thumbnail?id=${photo.id}&sz=w${size}`;
+  return getPermanentDrivePhotoUrl(photo.id, size);
 }
 
 /**

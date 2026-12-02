@@ -9,10 +9,14 @@ import InAppBrowserBanner from "@/components/InAppBrowserBanner";
 import InAppDownloadFallbackModal, {
   type InAppFallbackPhoto,
 } from "@/components/InAppDownloadFallbackModal";
+import LiveChatWidget, {
+  type LiveChatOpenSignal,
+} from "@/components/LiveChatWidget";
 import VehicleScanPanel, {
   type ScanMatchedEventSummary,
 } from "@/components/VehicleScanPanel";
 import WhatsAppIcon from "@/img/whatsapp.png";
+import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import { downloadPhotoCrossPlatform } from "@/lib/client-download";
 import { getPhotoImageUrl } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
@@ -76,12 +80,33 @@ export default function HomeClient({
   const [inAppFallback, setInAppFallback] =
     useState<InAppFallbackPhoto | null>(null);
   const swipeStartXRef = useRef<number | null>(null);
+  const downloadAlertTimerRef = useRef<number | null>(null);
 
   const [pendingWhatsAppUrl, setPendingWhatsAppUrl] = useState<string | null>(
     null,
   );
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
   const [activeUserEmail, setActiveUserEmail] = useState<string | null>(null);
+  const [chatOpenSignal, setChatOpenSignal] =
+    useState<LiveChatOpenSignal | null>(null);
+
+  const scheduleClearDownloadAlert = useCallback((delayMs: number) => {
+    if (downloadAlertTimerRef.current) {
+      window.clearTimeout(downloadAlertTimerRef.current);
+    }
+    downloadAlertTimerRef.current = window.setTimeout(() => {
+      setDownloadAlert(null);
+      downloadAlertTimerRef.current = null;
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (downloadAlertTimerRef.current) {
+        window.clearTimeout(downloadAlertTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
@@ -175,25 +200,23 @@ export default function HomeClient({
   const availableDatesForLocation = useMemo(() => {
     if (!selectedLocation) return [];
 
-    const needle = selectedLocation.toLowerCase();
+    const needle = selectedLocation.trim().toLowerCase();
     const dates = sessions
-      .filter((s) => s.location?.trim().toLowerCase().includes(needle))
+      .filter((s) => s.location?.trim().toLowerCase() === needle)
       .map((s) => s.session_date?.substring(0, 10))
       .filter(Boolean) as string[];
 
     return Array.from(new Set(dates)).sort((a, b) => b.localeCompare(a));
   }, [sessions, selectedLocation]);
 
-  // Sesi terfilter
- // Sesi terfilter + sematkan Ciwidey & akun prioritas di atas
+  // Sesi terfilter + sematkan Ciwidey & akun prioritas di atas
   const visibleSessions = useMemo(() => {
     if (sessions.length === 0) return [];
-    const locNeedle = selectedLocation.toLowerCase();
+    const locNeedle = selectedLocation.trim().toLowerCase();
 
     const filtered = sessions.filter((s) => {
       const matchLoc =
-        !selectedLocation ||
-        s.location?.trim().toLowerCase().includes(locNeedle);
+        !locNeedle || s.location?.trim().toLowerCase() === locNeedle;
       const matchDate =
         !selectedDate || s.session_date?.substring(0, 10) === selectedDate;
       return matchLoc && matchDate;
@@ -246,9 +269,9 @@ export default function HomeClient({
   const availableDatesForScanLocation = useMemo(() => {
     if (!scanLocation) return [];
 
-    const needle = scanLocation.toLowerCase();
+    const needle = scanLocation.trim().toLowerCase();
     const dates = sessions
-      .filter((s) => s.location?.trim().toLowerCase().includes(needle))
+      .filter((s) => s.location?.trim().toLowerCase() === needle)
       .map((s) => s.session_date?.substring(0, 10))
       .filter(Boolean) as string[];
 
@@ -262,7 +285,7 @@ export default function HomeClient({
     const locNeedle = scanLocation.trim().toLowerCase();
     return sessions.filter((s) => {
       const matchLoc =
-        !locNeedle || s.location?.trim().toLowerCase().includes(locNeedle);
+        !locNeedle || s.location?.trim().toLowerCase() === locNeedle;
       const matchDate =
         !scanDate || s.session_date?.substring(0, 10) === scanDate;
       return matchLoc && matchDate;
@@ -486,6 +509,11 @@ export default function HomeClient({
 
     try {
       setDownloadingScanPhotoId(item.photo.id);
+      if (downloadAlertTimerRef.current) {
+        window.clearTimeout(downloadAlertTimerRef.current);
+        downloadAlertTimerRef.current = null;
+      }
+
       setDownloadAlert({
         type: "loading",
         message: `Sedang mengunduh ${filename}... Mohon tunggu sebentar.`,
@@ -517,18 +545,14 @@ export default function HomeClient({
             ? `Silakan pilih "Simpan Gambar" di menu bagikan untuk ${filename}!`
             : `Berhasil mengunduh ${filename}!`,
       });
-      window.setTimeout(() => {
-        setDownloadAlert((prev) => (prev?.type === "success" ? null : prev));
-      }, 3000);
+      scheduleClearDownloadAlert(3000);
     } catch (err) {
       console.error("Download global scan error:", err);
       setDownloadAlert({
         type: "error",
         message: "Gagal mengunduh foto. Silakan coba kembali.",
       });
-      window.setTimeout(() => {
-        setDownloadAlert((prev) => (prev?.type === "error" ? null : prev));
-      }, 4000);
+      scheduleClearDownloadAlert(4000);
     } finally {
       setDownloadingScanPhotoId(null);
     }
@@ -914,6 +938,10 @@ export default function HomeClient({
                           className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-105"
                           loading="lazy"
                           onError={(e) => {
+                            if (e.currentTarget.dataset.fallbackApplied === "1") {
+                              return;
+                            }
+                            e.currentTarget.dataset.fallbackApplied = "1";
                             e.currentTarget.src = `https://drive.google.com/thumbnail?id=${item.photo.id}&sz=w800`;
                           }}
                         />
@@ -1179,11 +1207,14 @@ export default function HomeClient({
 
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={selectedScanPhoto.photo.id}
                 src={getPhotoImageUrl(selectedScanPhoto.photo, 1200)}
                 alt={selectedScanPhoto.photo.name}
                 referrerPolicy="no-referrer"
                 className="max-h-[62vh] w-full object-contain"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied === "1") return;
+                  e.currentTarget.dataset.fallbackApplied = "1";
                   e.currentTarget.src = `https://drive.google.com/thumbnail?id=${selectedScanPhoto.photo.id}&sz=w1200`;
                 }}
               />
@@ -1303,6 +1334,28 @@ export default function HomeClient({
                     : "Unduh Foto HD ⬇️"}
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetPhoto = selectedScanPhoto;
+                    setSelectedScanPhoto(null);
+                    const signal = buildLiveChatSignalForPhotos(
+                      [targetPhoto.photo],
+                      {
+                        sessionId: targetPhoto.session.id,
+                        sessionLocation: targetPhoto.session.location,
+                        sessionDate: targetPhoto.session.session_date,
+                        instagramLink: targetPhoto.session.instagram_link,
+                      },
+                    );
+                    if (signal) setChatOpenSignal(signal);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#7B4FE0]/50 bg-[#7B4FE0]/15 py-2.5 text-xs font-bold text-[#E6DDFF] transition hover:border-[#7B4FE0] hover:bg-[#7B4FE0]/25 sm:text-sm"
+                >
+                  <span>💬</span>
+                  <span>Live Chat Fotografer</span>
+                </button>
+
                 <Link
                   href={`/session/${selectedScanPhoto.session.id}`}
                   className="block w-full rounded-xl border border-[#302A3A] bg-[#100E17] py-2.5 text-center text-xs font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white sm:text-sm"
@@ -1332,6 +1385,12 @@ export default function HomeClient({
           }
         }}
         onClose={() => setPendingWhatsAppUrl(null)}
+      />
+
+      <LiveChatWidget
+        sessions={sessions}
+        hasBottomNav={true}
+        externalOpenSignal={chatOpenSignal}
       />
     </main>
   );
