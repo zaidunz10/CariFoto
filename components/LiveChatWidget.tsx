@@ -910,7 +910,9 @@ export default function LiveChatWidget({
         receiver_id:
           effectiveSession.photographer_id ||
           lastPhotographerReply?.sender_id ||
-          null,
+          // Studio pages do not send the photographer's account to the browser. The app
+          // accepts "PHOTOGRAPHER" for messages on sessions the photographer owns.
+          "PHOTOGRAPHER",
         message_text:
           trimmedText ||
           (uploadedFilename

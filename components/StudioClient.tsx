@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import BottomNav from "@/components/BottomNav";
 import DriveThumb from "@/components/DriveThumb";
+import LiveChatWidget, { type LiveChatOpenSignal } from "@/components/LiveChatWidget";
 import PhotographerAvatar from "@/components/PhotographerAvatar";
 import type { PhotographerStudio } from "@/lib/photographers";
+import type { Session } from "@/lib/types";
 import { formatSessionDayDate } from "@/lib/whatsapp";
 
 interface StudioClientProps {
@@ -25,6 +27,31 @@ function formatShortDate(value: string | null): string {
 export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
   const [query, setQuery] = useState("");
   const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [chatSignal, setChatSignal] = useState<LiveChatOpenSignal | null>(null);
+
+  // Chat needs a session to attach messages to; the photographer's app receives them by
+  // session, so the newest session is used. No account id or email is sent to the browser.
+  const chatSessions = useMemo<Session[]>(
+    () =>
+      studio.sessions.map((s) => ({
+        id: s.id,
+        location: s.location,
+        session_date: s.session_date,
+        created_at: s.created_at,
+        instagram_link: studio.handle,
+      })),
+    [studio.sessions, studio.handle],
+  );
+  const latestSessionId = studio.sessions[0]?.id ?? null;
+
+  function openChat() {
+    if (!latestSessionId) return;
+    setChatSignal({
+      nonce: Date.now(),
+      sessionId: latestSessionId,
+      prefillText: `Halo @${studio.handle}, saya mau tanya soal foto saya. `,
+    });
+  }
 
   const visibleSessions = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -116,7 +143,20 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-2 text-xs font-bold">
+            {latestSessionId && (
+              <button
+                type="button"
+                onClick={openChat}
+                className="mt-3 w-full rounded-xl bg-[#7B4FE0] px-4 py-3 text-sm font-black text-white shadow-lg shadow-[#7B4FE0]/30 transition hover:bg-[#683ec9]"
+              >
+                💬 Tanya di sini lewat Live Chat
+                <span className="mt-0.5 block text-[11px] font-medium text-[#E6DDFF]">
+                  Tanpa perlu kasih nomor WhatsApp kamu
+                </span>
+              </button>
+            )}
+
+            <div className="mt-2 grid grid-cols-3 gap-2 text-xs font-bold">
               <a
                 href={`https://instagram.com/${encodeURIComponent(studio.handle)}`}
                 target="_blank"
@@ -220,6 +260,15 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
       </div>
 
       <BottomNav active="home" />
+
+      {latestSessionId && (
+        <LiveChatWidget
+          sessions={chatSessions}
+          activeSessionId={latestSessionId}
+          hasBottomNav={true}
+          externalOpenSignal={chatSignal}
+        />
+      )}
     </main>
   );
 }
