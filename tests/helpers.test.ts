@@ -1030,3 +1030,44 @@ test("rider handoff survives the domain move and only targets the new site", () 
     "https://carifotoku.com/",
   );
 });
+
+test("photographerSlug normalizes hand-typed Instagram handles", async () => {
+  const { photographerSlug, photographerPath } = await import("../lib/photographers");
+  assert.equal(photographerSlug("@JaguarShoot"), "jaguarshoot");
+  assert.equal(photographerSlug(" jaguarshoot "), "jaguarshoot");
+  assert.equal(photographerSlug("https://www.instagram.com/rys.photograp/?hl=id"), "rys.photograp");
+  assert.equal(photographerSlug("queen r"), "queenr");
+  assert.equal(photographerSlug("@_sans.project_"), "_sans.project_");
+  assert.equal(photographerSlug(""), "");
+  assert.equal(photographerSlug(null), "");
+  assert.equal(photographerPath("@NTPROJECT72"), "/fotografer/ntproject72");
+  assert.equal(photographerPath("   "), null);
+});
+
+test("listPhotographers groups sessions by handle, newest photographer first", async () => {
+  const { listPhotographers, groupSessionsByPhotographer } = await import("../lib/photographers");
+  const sessions = [
+    { id: 1, location: "Ciwidey", instagram_link: "@JaguarShoot", total_photos: 100, created_at: "2026-11-01T00:00:00Z", session_date: "2026-11-01" },
+    { id: 2, location: "Ciwidey", instagram_link: "jaguarshoot", total_photos: 50, created_at: "2026-12-05T00:00:00Z", session_date: "2026-12-05" },
+    { id: 3, location: "Lembang", instagram_link: "other", total_photos: 10, created_at: "2026-11-20T00:00:00Z", session_date: "2026-11-20" },
+    { id: 4, location: "Lembang", instagram_link: null, total_photos: 10, created_at: "2026-12-06T00:00:00Z", session_date: "2026-12-06" },
+  ];
+  const list = listPhotographers(sessions);
+  assert.deepEqual(list.map((p) => p.slug), ["jaguarshoot", "other"]);
+  assert.equal(list[0].sessionCount, 2);
+  assert.equal(list[0].photoCount, 150);
+  assert.equal(list[0].handle, "jaguarshoot");
+  assert.equal(list[0].topLocation, "Ciwidey");
+  assert.deepEqual(groupSessionsByPhotographer(sessions).get("jaguarshoot")?.map((s) => s.id), [2, 1]);
+});
+
+test("pickAvatarUrl uses the newest session's account photo, resized", async () => {
+  const { pickAvatarUrl } = await import("../lib/photographers");
+  const avatars = { "fotografer@contoh.com": "https://lh3.googleusercontent.com/a/abc=s96-c" };
+  const sessions = [
+    { id: 2, location: "A", photographer_id: "tanpa-foto" },
+    { id: 1, location: "A", photographer_id: "Fotografer@Contoh.com" },
+  ];
+  assert.equal(pickAvatarUrl(sessions, avatars), "https://lh3.googleusercontent.com/a/abc=s256-c");
+  assert.equal(pickAvatarUrl([{ id: 3, location: "A", photographer_id: null }], avatars), null);
+});
