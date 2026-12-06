@@ -2,6 +2,13 @@ import { Suspense } from "react";
 import BottomNav from "@/components/BottomNav";
 import HomeClient from "@/components/HomeClient";
 import { fetchSessionsServer } from "@/lib/supabase-server";
+import type { Metadata } from "next";
+
+// Canonical only for the home page; set in the root layout it made every
+// session page claim to be a copy of the home page.
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
 
 async function HomeSessionsLoader() {
   const { sessions, error } = await fetchSessionsServer();
