@@ -34,6 +34,9 @@ import {
 import {
   buildChatThreadSummaries,
   buildLiveChatSignalForPhotos,
+  buildRiderHandoffTargetUrl,
+  decodeRiderHandoff,
+  encodeRiderHandoff,
   doesMessageBelongToThread,
   extractCopyablePaymentTargets,
   formatMessagePreviewText,
@@ -981,4 +984,49 @@ test("chat read status helpers track pending/sent/read states and realtime UPDAT
   });
   assert.equal(updated.length, 2);
   assert.equal(getChatMessageReadState(updated[0]), "read");
+});
+
+test("rider handoff survives the domain move and only targets the new site", () => {
+  const handoff = {
+    riderId: "rider_abc123",
+    riderName: "Zé Rider 🏍️",
+    readTimestamps: { 749: 1765000000000 },
+  };
+  const encoded = encodeRiderHandoff(handoff);
+  assert.match(encoded, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(decodeRiderHandoff(encoded), handoff);
+
+  assert.equal(decodeRiderHandoff("not-base64!!"), null);
+  assert.equal(
+    decodeRiderHandoff(encodeRiderHandoff({ riderId: "bad id; drop" })),
+    null,
+  );
+
+  const target = new URL(
+    buildRiderHandoffTargetUrl(
+      "https://carifotoku.com",
+      "/session/749",
+      "ref=ig",
+      handoff,
+    ),
+  );
+  assert.equal(target.origin, "https://carifotoku.com");
+  assert.equal(target.pathname, "/session/749");
+  assert.equal(target.search, "?ref=ig");
+  const carried = new URLSearchParams(target.hash.slice(1)).get("cf_rider");
+  assert.deepEqual(decodeRiderHandoff(carried), handoff);
+
+  // Protocol-relative or absolute paths must not leave the new site.
+  for (const evil of ["//evil.example/x", "https://evil.example/x", "evil"]) {
+    const url = new URL(
+      buildRiderHandoffTargetUrl("https://carifotoku.com", evil, "", handoff),
+    );
+    assert.equal(url.origin, "https://carifotoku.com");
+    assert.equal(url.pathname, "/");
+  }
+
+  assert.equal(
+    buildRiderHandoffTargetUrl("https://carifotoku.com", "/", "", null),
+    "https://carifotoku.com/",
+  );
 });

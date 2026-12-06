@@ -30,6 +30,8 @@ export function generateGuestRiderId(): string {
 
 export function getOrCreateGuestRiderId(): string {
   if (typeof window === "undefined") return "";
+  // Adopt an identity carried over from the old domain before creating a new one.
+  importRiderHandoffFromLocation();
   try {
     const existing = window.localStorage.getItem(RIDER_ID_STORAGE_KEY);
     if (isValidChatId(existing)) return existing;
@@ -105,6 +107,157 @@ export function saveSessionReadTimestamp(
   }
 
   return next;
+}
+
+/**
+ * Domain move: localStorage is per origin, so a rider's guest chat identity would be
+ * lost when the site moves to a new domain. The old domain's /pindah page packs it
+ * into the URL fragment (never sent to servers) and the new domain adopts it.
+ */
+export const RIDER_HANDOFF_HASH_KEY = "cf_rider";
+
+export interface RiderHandoff {
+  riderId: string;
+  riderName?: string;
+  readTimestamps?: Record<number, number>;
+}
+
+function normalizeReadTimestamps(value: unknown): Record<number, number> {
+  const normalized: Record<number, number> = {};
+  if (!value || typeof value !== "object") return normalized;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const id = Number(key);
+    const ts = Number(raw);
+    if (Number.isInteger(id) && id > 0 && Number.isFinite(ts) && ts > 0) {
+      normalized[id] = ts;
+    }
+  }
+  return normalized;
+}
+
+export function encodeRiderHandoff(handoff: RiderHandoff): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(handoff));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function decodeRiderHandoff(value?: string | null): RiderHandoff | null {
+  if (!value || value.length > 8000) return null;
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<
+      string,
+      unknown
+    >;
+    const riderId = typeof parsed.riderId === "string" ? parsed.riderId : "";
+    if (!isValidChatId(riderId)) return null;
+    const riderName =
+      typeof parsed.riderName === "string"
+        ? parsed.riderName.trim().slice(0, 50)
+        : "";
+    return {
+      riderId,
+      ...(riderName ? { riderName } : {}),
+      readTimestamps: normalizeReadTimestamps(parsed.readTimestamps),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds the new-domain URL for the same page, keeping path and query, with the
+ * rider handoff in the fragment. Only ever targets `siteUrl`'s own origin.
+ */
+export function buildRiderHandoffTargetUrl(
+  siteUrl: string,
+  path: string | null | undefined,
+  query: URLSearchParams | string,
+  handoff: RiderHandoff | null,
+): string {
+  const base = new URL(siteUrl);
+  const safePath =
+    path && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+  let target = new URL(safePath, base.origin);
+  if (target.origin !== base.origin) target = new URL("/", base.origin);
+
+  target.search = new URLSearchParams(query).toString();
+  target.hash = handoff
+    ? `${RIDER_HANDOFF_HASH_KEY}=${encodeRiderHandoff(handoff)}`
+    : "";
+  return target.toString();
+}
+
+/** Reads this origin's guest identity without creating one. */
+export function readRiderHandoffFromStorage(): RiderHandoff | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const riderId = window.localStorage.getItem(RIDER_ID_STORAGE_KEY);
+    if (!isValidChatId(riderId)) return null;
+    const riderName =
+      window.localStorage.getItem(RIDER_NAME_STORAGE_KEY)?.trim() || "";
+    return {
+      riderId,
+      ...(riderName ? { riderName } : {}),
+      readTimestamps: getStoredReadTimestamps(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adopts a rider handoff found in the URL fragment, then removes it from the URL.
+ * Never overwrites an identity this origin already has. Returns true if adopted.
+ */
+export function importRiderHandoffFromLocation(): boolean {
+  if (typeof window === "undefined") return false;
+  const rawHash = window.location.hash.replace(/^#/, "");
+  if (!rawHash.includes(`${RIDER_HANDOFF_HASH_KEY}=`)) return false;
+
+  const hashParams = new URLSearchParams(rawHash);
+  const handoff = decodeRiderHandoff(hashParams.get(RIDER_HANDOFF_HASH_KEY));
+  hashParams.delete(RIDER_HANDOFF_HASH_KEY);
+  const remainingHash = hashParams.toString();
+  try {
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}${remainingHash ? `#${remainingHash}` : ""}`,
+    );
+  } catch {
+    // Ignore: some WebViews restrict history APIs.
+  }
+
+  if (!handoff) return false;
+  try {
+    const existing = window.localStorage.getItem(RIDER_ID_STORAGE_KEY);
+    if (isValidChatId(existing)) return false;
+
+    window.localStorage.setItem(RIDER_ID_STORAGE_KEY, handoff.riderId);
+    if (
+      handoff.riderName &&
+      !window.localStorage.getItem(RIDER_NAME_STORAGE_KEY)?.trim()
+    ) {
+      window.localStorage.setItem(RIDER_NAME_STORAGE_KEY, handoff.riderName);
+    }
+    const reads = getStoredReadTimestamps();
+    for (const [key, ts] of Object.entries(handoff.readTimestamps || {})) {
+      const id = Number(key);
+      reads[id] = Math.max(reads[id] || 0, ts);
+    }
+    window.localStorage.setItem(
+      RIDER_READ_TIMESTAMPS_KEY,
+      JSON.stringify(reads),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
