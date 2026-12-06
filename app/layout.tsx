@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import './globals.css'
 import { SITE_URL } from '@/lib/site'
+import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -59,6 +60,7 @@ export default function RootLayout({
         <meta name="theme-color" content="#100E17" />
       </head>
       <body className="bg-[#100E17] text-white antialiased min-h-screen selection:bg-[#7B4FE0] selection:text-white" suppressHydrationWarning>
+        <RiderHandoffReceiver />
         {children}
       </body>
     </html>
