@@ -69,6 +69,40 @@ export function buildAndroidChromeIntentUrl(currentUrl: string): string | null {
   }
 }
 
+/**
+ * Google-hosted, CORS-enabled URLs for the full-size file, so the browser can fetch
+ * the photo straight from Google instead of through our
+ * /api/drive-download proxy, whose traffic counts against Vercel's Fast Origin Transfer.
+ */
+export function buildDirectDrivePhotoUrls(fileId: string): string[] {
+  const id = encodeURIComponent(fileId);
+  const urls: string[] = [];
+  // Drive API with the public (browser) key: original file, CORS-enabled, and not
+  // throttled like lh3, which returns 429 after a page of thumbnails. Restrict this
+  // key to the site's HTTP referrers and the Drive API in Google Cloud.
+  const publicKey = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY?.trim();
+  if (publicKey) {
+    urls.push(
+      `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(publicKey)}`,
+    );
+  }
+  // Full-size copy from Google's image CDN (CORS-enabled, may be rate limited).
+  urls.push(`https://lh3.googleusercontent.com/d/${id}=s0`);
+  return urls;
+}
+
+async function fetchImageBlob(url: string): Promise<Blob | null> {
+  try {
+    const response = await fetch(url, { mode: "cors", credentials: "omit" });
+    if (!response.ok) return null;
+    const type = response.headers.get("content-type") || "";
+    if (!type.startsWith("image/")) return null;
+    return await response.blob();
+  } catch {
+    return null;
+  }
+}
+
 export function buildDriveDownloadUrl(
   fileId: string,
   fileName?: string | null,
@@ -153,6 +187,21 @@ export async function downloadPhotoCrossPlatform(
     typeof navigator !== "undefined" ? navigator.userAgent : "",
   );
 
+  for (const directUrl of buildDirectDrivePhotoUrls(photo.id)) {
+    const directBlob = await fetchImageBlob(directUrl);
+    if (directBlob) {
+      return finishBlobDownload(
+        directBlob,
+        filename,
+        downloadUrl,
+        inlineUrl,
+        inApp,
+        options,
+      );
+    }
+  }
+
+  // Last resort: our own proxy (uses Vercel bandwidth).
   const response = await fetch(downloadUrl);
   if (!response.ok) {
     const errorData = (await response.json().catch(() => null)) as {

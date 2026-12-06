@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
 import { cacheLife } from "next/cache";
 import { fetchSessionSitemapEntries } from "@/lib/supabase-server";
+import { SITE_URL } from "@/lib/site";
 
-const BASE_URL = "https://cari-foto.vercel.app";
+const BASE_URL = SITE_URL;
 
 async function getCachedSessionEntries() {
   "use cache";

@@ -1,12 +1,29 @@
 export function normalizeWhatsAppNumber(value?: string | null) {
   if (!value) return "";
 
-  const cleaned = value.replace(/\D/g, "");
-  if (!cleaned) return "";
+  let digits = value.replace(/\D/g, "");
+  if (!digits) return "";
 
-  if (cleaned.startsWith("62")) return cleaned;
-  if (cleaned.startsWith("0")) return `62${cleaned.slice(1)}`;
-  return cleaned;
+  // International dialing prefix: 0062812... -> 62812...
+  if (digits.startsWith("00")) digits = digits.slice(2);
+
+  let local: string;
+  if (digits.startsWith("62")) {
+    // "+62 0812..." -> drop the trunk 0 after the country code.
+    local = digits.slice(2).replace(/^0+/, "");
+  } else if (digits.startsWith("0")) {
+    local = digits.replace(/^0+/, "");
+  } else if (digits.startsWith("8")) {
+    // "812..." without 0/62. Left as-is, wa.me would read it as +81 (Japan).
+    local = digits;
+  } else {
+    // Some other country code: keep it as written.
+    return digits.length >= 8 && digits.length <= 15 ? digits : "";
+  }
+
+  // Indonesian subscriber numbers are 8-12 digits after the country code.
+  if (local.length < 8 || local.length > 12) return "";
+  return `62${local}`;
 }
 
 export function formatSessionDayDate(dateStr?: string | null) {

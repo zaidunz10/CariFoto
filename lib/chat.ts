@@ -135,7 +135,7 @@ export function mergeRealtimeChatMessage(
       (item) => String(item.id) === String(incoming.id),
     );
     if (existingByIdIdx !== -1) {
-      next[existingByIdIdx] = incoming;
+      next[existingByIdIdx] = { ...next[existingByIdIdx], ...incoming };
       return sortMessagesChronologically(next);
     }
   }
@@ -267,20 +267,24 @@ export function parseChatPhotoAttachment(
   );
 
   if (driveFileId) {
+    const directOriginalUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download&confirm=t`;
     const inlineDownloadUrl = `/api/drive-download?id=${encodeURIComponent(driveFileId)}&name=${encodeURIComponent(filename)}&inline=1`;
     return {
       originalUrl: trimmedUrl,
       driveFileId,
       filename,
       previewUrl: getPermanentDrivePhotoUrl(driveFileId, 800),
+      // Google-hosted fallbacks first; our proxy (Vercel bandwidth) only as a last resort.
       fallbackPreviewUrls: [
         `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w800`,
+        directOriginalUrl,
         inlineDownloadUrl,
       ],
       fullPreviewUrl: getPermanentDrivePhotoUrl(driveFileId, 1600),
       fullFallbackUrls: [
-        inlineDownloadUrl,
         `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w1600`,
+        directOriginalUrl,
+        inlineDownloadUrl,
       ],
       isEphemeralDriveStorageUrl: false,
     };
@@ -402,6 +406,7 @@ export function buildChatThreadSummaries(
     if (!isCurrentlyViewing) {
       for (const msg of thread) {
         if (msg.sender_type !== "PHOTOGRAPHER") continue;
+        if (msg.is_read === true) continue;
         const ts = getMessageTimestampMs(msg);
         if (ts === 0 ? lastReadMs === 0 : ts > lastReadMs) {
           unreadCount += 1;
@@ -572,6 +577,17 @@ export function parseWhatsAppBoldSegments(
   }
 
   return segments.length > 0 ? segments : [{ text, bold: false }];
+}
+
+export type ChatMessageReadState = "pending" | "sent" | "read";
+
+export function getChatMessageReadState(
+  msg: Pick<ChatMessage, "id" | "is_read">,
+): ChatMessageReadState {
+  if (typeof msg.id === "string" && msg.id.startsWith("temp_")) {
+    return "pending";
+  }
+  return msg.is_read === true ? "read" : "sent";
 }
 
 export function formatChatTime(isoString?: string): string {

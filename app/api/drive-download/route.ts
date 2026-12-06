@@ -84,7 +84,11 @@ export async function GET(request: NextRequest) {
     const headers: Record<string, string> = {
       "Content-Type": contentType,
       "Content-Disposition": `${dispositionType}; filename="${safeFilename}"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`,
-      "Cache-Control": "no-store",
+      // A Drive file ID always points to the same photo, so let the browser and
+      // Vercel's CDN reuse it. Repeat downloads then skip the function and the
+      // Google round-trip, which is what was eating the Vercel quota.
+      "Cache-Control":
+        "public, max-age=86400, s-maxage=2592000, stale-while-revalidate=86400",
     };
 
     const contentLength = response.headers.get("content-length");
