@@ -9,6 +9,7 @@ import {
   extractCopyablePaymentTargets,
   formatChatTime,
   formatMessagePreviewText,
+  getChatMessageReadState,
   getMessageTimestampMs,
   getOrCreateGuestRiderId,
   getStoredReadTimestamps,
@@ -19,6 +20,7 @@ import {
   parseWhatsAppBoldSegments,
   saveSessionReadTimestamp,
   saveStoredRiderName,
+  type ChatMessageReadState,
   type ChatPhotoAttachment,
   type LiveChatOpenSignal,
 } from "@/lib/chat";
@@ -45,7 +47,60 @@ interface LiveChatWidgetProps {
 }
 
 const MESSAGE_SELECT_COLUMNS =
-  "id,session_id,sender_type,sender_name,sender_id,receiver_id,message_text,photo_url,created_at";
+  "id,session_id,sender_type,sender_name,sender_id,receiver_id,message_text,photo_url,is_read,created_at";
+
+function ChatReadStatusTicks({
+  state,
+  className = "",
+}: {
+  state: ChatMessageReadState;
+  className?: string;
+}) {
+  if (state === "pending") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        aria-label="Mengirim"
+        className={`h-3 w-3 shrink-0 ${className}`}
+      >
+        <circle cx="12" cy="12" r="9" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
+      </svg>
+    );
+  }
+
+  if (state === "read") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.3}
+        aria-label="Sudah dibaca"
+        className={`h-3.5 w-3.5 shrink-0 ${className}`}
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12.5l4.5 4.5L15 7.5" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8.5 13l4 4L21.5 7.5" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.3}
+      aria-label="Terkirim"
+      className={`h-3.5 w-3.5 shrink-0 ${className}`}
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
 
 const SCROLLBAR_CLASS =
   "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 hover:[&::-webkit-scrollbar-thumb]:bg-white/25";
@@ -105,6 +160,8 @@ export default function LiveChatWidget({
   externalOpenSignal = null,
 }: LiveChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [shouldRenderPanel, setShouldRenderPanel] = useState(false);
+  const [isPanelVisible, setIsPanelVisible] = useState(false);
   const [viewMode, setViewMode] = useState<"inbox" | "chat">(
     activeSessionId ? "chat" : "inbox",
   );
@@ -158,6 +215,8 @@ export default function LiveChatWidget({
   const lastHandledNonceRef = useRef<number>(0);
   const attemptedMissingSessionsRef = useRef<Set<number>>(new Set());
   const hasFetchedAllSessionsRef = useRef(false);
+  const prevChatKeyRef = useRef<string | null>(null);
+  const markingReadMessageIdsRef = useRef<Set<string>>(new Set());
 
   const allSessions = useMemo(() => {
     const map = new Map<number, Session>();
@@ -214,6 +273,20 @@ export default function LiveChatWidget({
   const totalUnreadCount = useMemo(
     () => threadSummaries.reduce((sum, item) => sum + item.unreadCount, 0),
     [threadSummaries],
+  );
+
+  // Show the unread count in the browser tab title, e.g. "(2) CariFoto".
+  useEffect(() => {
+    const baseTitle = document.title.replace(/^\(\d+\)\s*/, "");
+    document.title =
+      totalUnreadCount > 0 ? `(${totalUnreadCount}) ${baseTitle}` : baseTitle;
+  }, [totalUnreadCount]);
+
+  useEffect(
+    () => () => {
+      document.title = document.title.replace(/^\(\d+\)\s*/, "");
+    },
+    [],
   );
 
   const latestUnreadThread = useMemo(
@@ -511,8 +584,19 @@ export default function LiveChatWidget({
       }
     };
 
+    const handleRealtimeUpdate = (payload: { new: Record<string, unknown> }) => {
+      const updated = payload.new as unknown as ChatMessage;
+      if (!updated) return;
+      setAllMessages((prev) => mergeRealtimeChatMessage(prev, updated));
+    };
+
+    // Unique topic per mount: supabase-js returns an existing channel with the same
+    // topic, and removeChannel() is async. Reusing the topic after a remount (page
+    // navigation, StrictMode) attached the new listeners to the channel that was
+    // being closed, so realtime silently stopped and no new-message alert appeared.
+    const channelSuffix = Math.random().toString(36).slice(2, 10);
     const channel = client
-      .channel(`carifoto-live-chat-${riderId}`)
+      .channel(`carifoto-live-chat-${riderId}-${channelSuffix}`)
       .on(
         "postgres_changes",
         {
@@ -533,6 +617,26 @@ export default function LiveChatWidget({
         },
         handleRealtimeInsert,
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `sender_id=eq.${riderId}`,
+        },
+        handleRealtimeUpdate,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `receiver_id=eq.${riderId}`,
+        },
+        handleRealtimeUpdate,
+      )
       .subscribe((status) => {
         setIsRealtimeLive(status === "SUBSCRIBED");
       });
@@ -543,13 +647,128 @@ export default function LiveChatWidget({
     };
   }, [riderId, markSessionRead]);
 
+  // Fallback when realtime is down (blocked websocket, flaky mobile network):
+  // poll so new photographer replies still show up as unread.
   useEffect(() => {
-    if (!isOpen || viewMode !== "chat") return;
+    if (!isValidChatId(riderId) || isRealtimeLive) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadAllMessages(true);
+      }
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [riderId, isRealtimeLive, loadAllMessages]);
+
+  // Mark incoming photographer messages as read in Supabase when rider views the thread
+  useEffect(() => {
+    const client = supabase;
+    if (
+      !client ||
+      !isOpen ||
+      viewMode !== "chat" ||
+      !effectiveSession ||
+      !isValidChatId(riderId)
+    ) {
+      return;
+    }
+
+    const unreadIncomingIds: Array<number | string> = [];
+    for (const msg of threadMessages) {
+      if (
+        msg.sender_type === "PHOTOGRAPHER" &&
+        msg.receiver_id === riderId &&
+        !msg.is_read &&
+        msg.id !== undefined &&
+        msg.id !== null &&
+        !String(msg.id).startsWith("temp_")
+      ) {
+        const idKey = String(msg.id);
+        if (!markingReadMessageIdsRef.current.has(idKey)) {
+          markingReadMessageIdsRef.current.add(idKey);
+          unreadIncomingIds.push(msg.id);
+        }
+      }
+    }
+
+    if (unreadIncomingIds.length === 0) return;
+    const idKeySet = new Set(unreadIncomingIds.map((id) => String(id)));
+
+    client
+      .from("messages")
+      .update({ is_read: true })
+      .in("id", unreadIncomingIds)
+      .eq("receiver_id", riderId)
+      .eq("sender_type", "PHOTOGRAPHER")
+      .then(({ error }) => {
+        if (error) {
+          console.error("Gagal memperbarui status baca pesan:", error);
+          return;
+        }
+        setAllMessages((prev) =>
+          prev.map((item) =>
+            item.id !== undefined && idKeySet.has(String(item.id))
+              ? { ...item, is_read: true }
+              : item,
+          ),
+        );
+      });
+  }, [isOpen, viewMode, effectiveSession, riderId, threadMessages]);
+
+  useEffect(() => {
+    let rafOuter = 0;
+    let rafInner = 0;
+    let closeTimer: number | null = null;
+
+    if (isOpen) {
+      rafOuter = window.requestAnimationFrame(() => {
+        setShouldRenderPanel(true);
+        rafInner = window.requestAnimationFrame(() => {
+          setIsPanelVisible(true);
+        });
+      });
+    } else {
+      rafOuter = window.requestAnimationFrame(() => {
+        setIsPanelVisible(false);
+      });
+      closeTimer = window.setTimeout(() => {
+        setShouldRenderPanel(false);
+      }, 230);
+    }
+
+    return () => {
+      if (rafOuter) window.cancelAnimationFrame(rafOuter);
+      if (rafInner) window.cancelAnimationFrame(rafInner);
+      if (closeTimer !== null) window.clearTimeout(closeTimer);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !shouldRenderPanel || viewMode !== "chat") {
+      prevChatKeyRef.current = null;
+      return;
+    }
+    const chatKey = `${effectiveSession?.id ?? "none"}`;
+    const isInitialOpenOrSwitch = prevChatKeyRef.current !== chatKey;
+    prevChatKeyRef.current = chatKey;
+
     const raf = window.requestAnimationFrame(() => {
+      if (isInitialOpenOrSwitch) {
+        const container = messagesContainerRef.current;
+        if (container) {
+          container.scrollTop = container.scrollHeight;
+        }
+        return;
+      }
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [isOpen, viewMode, effectiveSession?.id, threadMessages.length]);
+  }, [
+    isOpen,
+    shouldRenderPanel,
+    viewMode,
+    effectiveSession?.id,
+    threadMessages.length,
+  ]);
 
   const handleAttachmentImageLoad = useCallback(() => {
     const el = messagesContainerRef.current;
@@ -698,6 +917,7 @@ export default function LiveChatWidget({
             ? `📷 ${uploadedFilename}`
             : "(Mengirim lampiran foto)"),
         photo_url: finalPhotoUrl,
+        is_read: false,
       };
 
       tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -822,6 +1042,7 @@ export default function LiveChatWidget({
     : null;
   const shouldShowFloatingAlert = Boolean(
     !isOpen &&
+      !shouldRenderPanel &&
       latestUnreadThread &&
       floatingAlertKey &&
       dismissedFloatingKey !== floatingAlertKey,
@@ -840,9 +1061,14 @@ export default function LiveChatWidget({
 
   return (
     <div className={`fixed z-[45] ${positionClass}`}>
-      {isOpen && (
+      {shouldRenderPanel && (
         <div
-          className={`mb-3 flex ${popupMaxHeightClass} w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#15121E]/95 text-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:w-[390px]`}
+          aria-hidden={!isPanelVisible}
+          className={`absolute bottom-full right-0 mb-3 flex ${popupMaxHeightClass} w-[calc(100vw-2rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#15121E]/95 text-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl will-change-[opacity,transform] motion-reduce:transition-none sm:w-[390px] ${
+            isPanelVisible
+              ? "pointer-events-auto translate-y-0 scale-100 opacity-100 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              : "pointer-events-none translate-y-3 scale-[0.94] opacity-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.4,0,1,1)]"
+          }`}
         >
           {/* Clean Header */}
           <div className="flex items-center justify-between gap-2.5 border-b border-white/[0.07] px-4 py-3.5">
@@ -1028,7 +1254,7 @@ export default function LiveChatWidget({
                 saveStoredRiderName(riderName);
                 setIsEditingName(false);
               }}
-              className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.03] px-4 py-2"
+              className="chat-view-enter flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.03] px-4 py-2"
             >
               <input
                 type="text"
@@ -1050,9 +1276,12 @@ export default function LiveChatWidget({
           )}
 
           {viewMode === "inbox" ? (
-            <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {showSessionPicker ? (
-                <div className="flex flex-1 flex-col overflow-hidden">
+                <div
+                  key="inbox-picker"
+                  className="chat-view-enter flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
                   {/* Search Filter */}
                   {allSessions.length > 4 && (
                     <div className="border-b border-white/[0.06] px-4 py-2.5">
@@ -1140,7 +1369,8 @@ export default function LiveChatWidget({
                 </div>
               ) : (
                 <div
-                  className={`flex-1 divide-y divide-white/[0.06] overflow-y-auto min-h-[260px] max-h-[54vh] ${SCROLLBAR_CLASS}`}
+                  key="inbox-list"
+                  className={`chat-view-enter flex-1 divide-y divide-white/[0.06] overflow-y-auto min-h-[260px] max-h-[54vh] ${SCROLLBAR_CLASS}`}
                 >
                   {isLoadingHistory ? (
                     <p className="py-10 text-center text-xs text-white/50">
@@ -1151,6 +1381,9 @@ export default function LiveChatWidget({
                       const hasUnread = thread.unreadCount > 0;
                       const isLastFromPhotographer =
                         thread.lastMessage.sender_type === "PHOTOGRAPHER";
+                      const lastReadState = getChatMessageReadState(
+                        thread.lastMessage,
+                      );
                       const previewLine = formatMessagePreviewText(
                         thread.lastMessage,
                       );
@@ -1194,22 +1427,48 @@ export default function LiveChatWidget({
                             </p>
 
                             <div className="mt-1 flex items-center justify-between gap-2">
-                              <p
-                                className={`truncate text-xs ${
+                              <div
+                                className={`flex min-w-0 items-center gap-1 text-xs ${
                                   hasUnread
                                     ? "font-medium text-white"
                                     : "text-white/65"
                                 }`}
                               >
-                                {isLastFromPhotographer
-                                  ? previewLine
-                                  : `Anda: ${previewLine}`}
-                              </p>
-                              {hasUnread && (
+                                {!isLastFromPhotographer && (
+                                  <ChatReadStatusTicks
+                                    state={lastReadState}
+                                    className={
+                                      lastReadState === "read"
+                                        ? "text-emerald-400"
+                                        : "text-white/50"
+                                    }
+                                  />
+                                )}
+                                <p className="truncate">
+                                  {isLastFromPhotographer
+                                    ? previewLine
+                                    : `Anda: ${previewLine}`}
+                                </p>
+                              </div>
+                              {hasUnread ? (
                                 <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-bold text-[#100E17]">
                                   {thread.unreadCount}
                                 </span>
-                              )}
+                              ) : !isLastFromPhotographer ? (
+                                <span
+                                  className={`shrink-0 text-[10px] font-medium ${
+                                    lastReadState === "read"
+                                      ? "text-emerald-400"
+                                      : "text-white/40"
+                                  }`}
+                                >
+                                  {lastReadState === "pending"
+                                    ? "Mengirim"
+                                    : lastReadState === "read"
+                                      ? "Dibaca"
+                                      : "Terkirim"}
+                                </span>
+                              ) : null}
                             </div>
                           </div>
                         </button>
@@ -1220,7 +1479,10 @@ export default function LiveChatWidget({
               )}
             </div>
           ) : (
-            <>
+            <div
+              key={`chat-${activeViewedSessionId ?? "empty"}`}
+              className="chat-view-enter flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
               {/* Alert banner if another photographer replied while in this chat */}
               {otherThreadAlert && (
                 <div className="flex items-center justify-between gap-2 border-b border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-[11px]">
@@ -1273,8 +1535,10 @@ export default function LiveChatWidget({
                     </p>
                   </div>
                 ) : (
-                  threadMessages.map((msg) => {
+                  threadMessages.map((msg, msgIndex) => {
                     const isRider = msg.sender_type === "RIDER";
+                    const isLastThreadMsg = msgIndex === threadMessages.length - 1;
+                    const readState = getChatMessageReadState(msg);
                     const msgKey = String(
                       msg.id || `${msg.created_at}-${msg.message_text}`,
                     );
@@ -1482,8 +1746,43 @@ export default function LiveChatWidget({
                             {msg.created_at && (
                               <span>{formatChatTime(msg.created_at)}</span>
                             )}
+                            {isRider && (
+                              <span
+                                title={
+                                  readState === "pending"
+                                    ? "Mengirim pesan..."
+                                    : readState === "read"
+                                      ? "Sudah dibaca fotografer"
+                                      : "Terkirim · Belum dibaca fotografer"
+                                }
+                                className={`inline-flex items-center ${
+                                  readState === "read"
+                                    ? "text-emerald-300"
+                                    : readState === "pending"
+                                      ? "text-white/55"
+                                      : "text-white/75"
+                                }`}
+                              >
+                                <ChatReadStatusTicks state={readState} />
+                              </span>
+                            )}
                           </div>
                         </div>
+                        {isLastThreadMsg && isRider && (
+                          <span
+                            className={`mt-1 px-1 text-[10px] ${
+                              readState === "read"
+                                ? "font-medium text-emerald-300"
+                                : "text-white/50"
+                            }`}
+                          >
+                            {readState === "pending"
+                              ? "Mengirim pesan..."
+                              : readState === "read"
+                                ? "✓✓ Sudah dibaca fotografer"
+                                : "✓ Terkirim · Belum dibaca"}
+                          </span>
+                        )}
                       </div>
                     );
                   })
@@ -1647,14 +1946,14 @@ export default function LiveChatWidget({
                   )}
                 </button>
               </form>
-            </>
+            </div>
           )}
         </div>
       )}
 
       {/* Floating Notification Toast when closed */}
       {shouldShowFloatingAlert && latestUnreadThread && (
-        <div className="mb-2.5 ml-auto flex max-w-[270px] items-center gap-2.5 rounded-2xl border border-white/15 bg-[#191525]/95 p-2.5 text-white shadow-2xl backdrop-blur-md">
+        <div className="chat-toast-enter mb-2.5 ml-auto flex max-w-[270px] items-center gap-2.5 rounded-2xl border border-white/15 bg-[#191525]/95 p-2.5 text-white shadow-2xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => openSessionThread(latestUnreadThread.sessionId)}
@@ -1687,19 +1986,43 @@ export default function LiveChatWidget({
       <button
         type="button"
         onClick={handleToggleWidget}
-        className="ml-auto flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B4FE0] to-[#683EC9] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_10px_28px_rgba(123,79,224,0.45)] transition hover:brightness-110 active:scale-95 sm:text-sm"
+        aria-expanded={isOpen}
+        className="ml-auto flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B4FE0] to-[#683EC9] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_10px_28px_rgba(123,79,224,0.45)] transition-all duration-200 ease-out hover:brightness-110 active:scale-95 motion-reduce:transition-none sm:text-sm"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          className="h-4 w-4 shrink-0"
-        >
-          <path
-            fillRule="evenodd"
-            d="M4.804 21.644A6.707 6.707 0 006 21.75a6.721 6.721 0 003.583-1.029c.774.182 1.584.279 2.417.279 5.322 0 9.75-3.97 9.75-9 0-5.03-4.428-9-9.75-9s-9.75 3.97-9.75 9c0 2.409 1.025 4.587 2.674 6.192.232.226.277.428.254.543a3.73 3.73 0 01-.814 1.686.75.75 0 00.44 1.223z"
-            clipRule="evenodd"
-          />
-        </svg>
+        <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+          <svg
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            className={`absolute inset-0 h-4 w-4 transition-all duration-200 ease-out motion-reduce:transition-none ${
+              isOpen
+                ? "-rotate-12 scale-50 opacity-0"
+                : "rotate-0 scale-100 opacity-100"
+            }`}
+          >
+            <path
+              fillRule="evenodd"
+              d="M4.804 21.644A6.707 6.707 0 006 21.75a6.721 6.721 0 003.583-1.029c.774.182 1.584.279 2.417.279 5.322 0 9.75-3.97 9.75-9 0-5.03-4.428-9-9.75-9s-9.75 3.97-9.75 9c0 2.409 1.025 4.587 2.674 6.192.232.226.277.428.254.543a3.73 3.73 0 01-.814 1.686.75.75 0 00.44 1.223z"
+              clipRule="evenodd"
+            />
+          </svg>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2.5}
+            className={`absolute inset-0 h-4 w-4 transition-all duration-200 ease-out motion-reduce:transition-none ${
+              isOpen
+                ? "rotate-0 scale-100 opacity-100"
+                : "rotate-45 scale-50 opacity-0"
+            }`}
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+            />
+          </svg>
+        </span>
         <span>Live Chat</span>
         {totalUnreadCount > 0 && (
           <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-extrabold text-[#100E17]">
@@ -1712,11 +2035,11 @@ export default function LiveChatWidget({
       {previewAttachment && (
         <div
           onClick={() => setPreviewAttachment(null)}
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          className="chat-backdrop-enter fixed inset-0 z-[65] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg space-y-3 rounded-3xl border border-white/10 bg-[#181520] p-4 text-white shadow-2xl"
+            className="chat-modal-enter w-full max-w-lg space-y-3 rounded-3xl border border-white/10 bg-[#181520] p-4 text-white shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">

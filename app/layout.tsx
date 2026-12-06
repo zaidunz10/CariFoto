@@ -1,8 +1,9 @@
 import type { Metadata } from 'next'
 import './globals.css'
+import { SITE_URL } from '@/lib/site'
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://cari-foto.vercel.app'),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: 'Cari Foto Ciwidey | Sunmori Ciwidey | Hunting Foto & Session Photo',
     template: '%s | Cari Foto Ciwidey',
@@ -30,7 +31,7 @@ export const metadata: Metadata = {
     title: 'Cari Foto Ciwidey | Sunmori Ciwidey | Hunting Foto & Session Photo',
     description:
       'Cari foto Ciwidey, sunmori Ciwidey, dan session photo yang cocok untuk momen wisata, keluarga, serta aktivitas outdoor di Ciwidey.',
-    url: 'https://cari-foto.vercel.app',
+    url: SITE_URL,
     siteName: 'CariFoto',
     locale: 'id_ID',
     type: 'website',

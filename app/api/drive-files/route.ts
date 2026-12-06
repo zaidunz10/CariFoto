@@ -114,7 +114,8 @@ export async function GET(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": "no-store",
+          // Folder listings change rarely; share one result per minute at the CDN.
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
         },
       },
     );

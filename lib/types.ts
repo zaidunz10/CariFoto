@@ -52,5 +52,6 @@ export interface ChatMessage {
   receiver_id?: string | null;
   message_text: string;
   photo_url?: string | null;
+  is_read?: boolean;
   created_at?: string;
 }

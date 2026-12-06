@@ -37,6 +37,7 @@ import {
   doesMessageBelongToThread,
   extractCopyablePaymentTargets,
   formatMessagePreviewText,
+  getChatMessageReadState,
   isValidChatId,
   mergeRealtimeChatMessage,
   parseChatPhotoAttachment,
@@ -126,6 +127,12 @@ test("whatsapp helpers normalize Indonesian numbers and build order message", ()
   assert.equal(normalizeWhatsAppNumber("0823-3339-6987"), "6282333396987");
   assert.equal(normalizeWhatsAppNumber("+62 857 5958 2599"), "6285759582599");
   assert.equal(normalizeWhatsAppNumber(""), "");
+  // Without 0/62 prefix: must not become a +81 (Japan) number.
+  assert.equal(normalizeWhatsAppNumber("82333396987"), "6282333396987");
+  assert.equal(normalizeWhatsAppNumber("+62 0823 3339 6987"), "6282333396987");
+  assert.equal(normalizeWhatsAppNumber("0062 823 3339 6987"), "6282333396987");
+  assert.equal(normalizeWhatsAppNumber("62-62-0823"), "");
+  assert.equal(normalizeWhatsAppNumber("12345"), "");
 
   assert.ok(formatSessionDayDate("2026-11-22").includes("2026"));
 
@@ -920,4 +927,58 @@ test("chat image upload helpers validate files, normalize filenames, and parse i
   );
   assert.ok(storageParsed);
   assert.equal(storageParsed.filename, "1700-bukti.jpg");
+});
+
+test("chat read status helpers track pending/sent/read states and realtime UPDATE sync", () => {
+  assert.equal(
+    getChatMessageReadState({ id: "temp_123", is_read: false }),
+    "pending",
+  );
+  assert.equal(
+    getChatMessageReadState({ id: 81, is_read: false }),
+    "sent",
+  );
+  assert.equal(
+    getChatMessageReadState({ id: 81, is_read: true }),
+    "read",
+  );
+
+  const initialThread = [
+    {
+      id: 81,
+      session_id: 463,
+      sender_type: "RIDER" as const,
+      sender_name: "zaidun",
+      sender_id: "rider_1",
+      receiver_id: "fg_1",
+      message_text: "Ready kak?",
+      photo_url: null,
+      is_read: false,
+      created_at: "2026-12-02T12:00:00.000Z",
+    },
+    {
+      id: 82,
+      session_id: 463,
+      sender_type: "PHOTOGRAPHER" as const,
+      sender_name: "zdn syh",
+      sender_id: "fg_1",
+      receiver_id: "rider_1",
+      message_text: "Ready kak",
+      photo_url: null,
+      is_read: true,
+      created_at: "2026-12-02T12:01:00.000Z",
+    },
+  ];
+
+  // Photographer reply with is_read=true in DB should not count as unread even with empty local timestamps
+  const inbox = buildChatThreadSummaries(initialThread, [], {}, null);
+  assert.equal(inbox[0].unreadCount, 0);
+
+  // Realtime UPDATE flips rider message is_read from false to true
+  const updated = mergeRealtimeChatMessage(initialThread, {
+    ...initialThread[0],
+    is_read: true,
+  });
+  assert.equal(updated.length, 2);
+  assert.equal(getChatMessageReadState(updated[0]), "read");
 });

@@ -1107,6 +1107,9 @@ export default function HomeClient({
 
                       <Link
                         href={`/session/${session.id}`}
+                        // Long list: viewport prefetch rendered every visible session
+                        // on the server, burning Vercel Fast Origin Transfer.
+                        prefetch={false}
                         className="shrink-0 cursor-pointer touch-manipulation rounded-xl bg-[#7B4FE0]/25 px-4 py-2 text-xs font-bold text-white transition-all hover:bg-[#7B4FE0] sm:text-sm"
                       >
                         BUKA ›
