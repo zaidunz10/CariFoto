@@ -3,15 +3,48 @@ import './globals.css'
 import { SITE_URL } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 
+const SITE_TITLE =
+  'CariFotoku | Cari Foto Sunmori & Hunting Motor Ciwidey, Lembang'
+const SITE_DESCRIPTION =
+  'CariFotoku (carifotoku.com): cari foto motor kamu dari sesi hunting fotografer di Ciwidey, Lembang, Cijapati, dan lainnya. Cari lewat plat nomor, model motor, atau warna jaket, lalu unduh foto HD atau chat fotografernya.'
+
+// Tells Google the site's name and logo (used for the site name and favicon in results).
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      '@id': `${SITE_URL}/#website`,
+      name: 'CariFotoku',
+      alternateName: ['CariFoto', 'Cari Fotoku', 'carifotoku.com'],
+      url: `${SITE_URL}/`,
+      inLanguage: 'id-ID',
+      publisher: { '@id': `${SITE_URL}/#organization` },
+    },
+    {
+      '@type': 'Organization',
+      '@id': `${SITE_URL}/#organization`,
+      name: 'CariFotoku',
+      url: `${SITE_URL}/`,
+      logo: `${SITE_URL}/icon.png`,
+    },
+  ],
+}
+
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
+  applicationName: 'CariFotoku',
   title: {
-    default: 'Cari Foto Ciwidey | Sunmori Ciwidey | Hunting Foto & Session Photo',
-    template: '%s | Cari Foto Ciwidey',
+    default: SITE_TITLE,
+    template: '%s | CariFotoku',
   },
-  description:
-    'Cari foto Ciwidey, sunmori Ciwidey, hunting foto Ciwidey, dan session photo di Ciwidey. Temukan lokasi foto, momen wisata, dan booking sesi foto di CariFoto.',
+  description: SITE_DESCRIPTION,
   keywords: [
+    'carifotoku',
+    'cari fotoku',
+    'carifoto',
+    'cari foto motor',
+    'foto sunmori',
     'cari foto ciwidey',
     'foto ciwidey',
     'sunmori ciwidey',
@@ -29,22 +62,17 @@ export const metadata: Metadata = {
     'foto event',
   ],
   openGraph: {
-    title: 'Cari Foto Ciwidey | Sunmori Ciwidey | Hunting Foto & Session Photo',
-    description:
-      'Cari foto Ciwidey, sunmori Ciwidey, dan session photo yang cocok untuk momen wisata, keluarga, serta aktivitas outdoor di Ciwidey.',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     url: SITE_URL,
-    siteName: 'CariFoto',
+    siteName: 'CariFotoku',
     locale: 'id_ID',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Cari Foto Ciwidey | Sunmori Ciwidey | Hunting Foto & Session Photo',
-    description:
-      'Cari foto Ciwidey, sunmori Ciwidey, dan session photo yang cocok untuk momen wisata, keluarga, serta aktivitas outdoor di Ciwidey.',
-  },
-  alternates: {
-    canonical: '/',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
   },
 }
 
@@ -60,6 +88,12 @@ export default function RootLayout({
         <meta name="theme-color" content="#100E17" />
       </head>
       <body className="bg-[#100E17] text-white antialiased min-h-screen selection:bg-[#7B4FE0] selection:text-white" suppressHydrationWarning>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(STRUCTURED_DATA).replace(/</g, '\\u003c'),
+          }}
+        />
         <RiderHandoffReceiver />
         {children}
       </body>

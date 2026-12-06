@@ -2,7 +2,54 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import SessionDetailClient from "@/components/SessionDetailClient";
+import type { Metadata } from "next";
+import { cacheLife } from "next/cache";
 import { fetchSessionByIdServer } from "@/lib/supabase-server";
+import { formatSessionDayDate } from "@/lib/whatsapp";
+
+async function getSessionForMetadata(id: number) {
+  "use cache";
+  cacheLife("hours");
+  const { session } = await fetchSessionByIdServer(id);
+  if (!session) return null;
+  return {
+    location: session.location,
+    sessionDate: session.session_date ?? null,
+    instagram: session.instagram_link?.replace(/^@/, "").trim() || null,
+  };
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const session = await getSessionForMetadata(Number(id));
+  if (!session) {
+    return { title: "Sesi tidak ditemukan", robots: { index: false } };
+  }
+
+  const date = formatSessionDayDate(session.sessionDate);
+  const by = session.instagram ? ` oleh @${session.instagram}` : "";
+  const title = `Foto ${session.location}${date ? `, ${date}` : ""}${by}`;
+  const description = `Cari dan unduh foto motor kamu dari sesi ${session.location}${date ? ` (${date})` : ""}${by} di CariFotoku. Cari lewat plat nomor, model motor, atau warna jaket.`;
+  const path = `/session/${id}`;
+
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    // Setting openGraph here replaces the parent's, so repeat the share image.
+    openGraph: {
+      title,
+      description,
+      url: path,
+      type: "website",
+      images: ["/opengraph-image.jpg"],
+    },
+  };
+}
 
 function SessionLoadingFallback() {
   return (
