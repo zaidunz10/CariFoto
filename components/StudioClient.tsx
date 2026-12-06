@@ -1,0 +1,225 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import BottomNav from "@/components/BottomNav";
+import DriveThumb from "@/components/DriveThumb";
+import PhotographerAvatar from "@/components/PhotographerAvatar";
+import type { PhotographerStudio } from "@/lib/photographers";
+import { formatSessionDayDate } from "@/lib/whatsapp";
+
+interface StudioClientProps {
+  studio: PhotographerStudio;
+  studioUrl: string;
+}
+
+const numberFormat = new Intl.NumberFormat("id-ID");
+
+function formatShortDate(value: string | null): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short" }).format(date);
+}
+
+export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
+  const [query, setQuery] = useState("");
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+
+  const visibleSessions = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return studio.sessions;
+    return studio.sessions.filter((session) => {
+      const haystack = `${session.location} ${formatSessionDayDate(session.session_date)}`.toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [query, studio.sessions]);
+
+  const coverFileId = studio.sessions.find((s) => s.cover_file_id)?.cover_file_id ?? null;
+  const waUrl = studio.whatsappNumber
+    ? `https://wa.me/${studio.whatsappNumber}?text=${encodeURIComponent(
+        `Halo @${studio.handle}, saya lihat studio kamu di CariFotoku (${studioUrl}).`,
+      )}`
+    : null;
+
+  async function handleShare() {
+    const shareData = {
+      title: `Studio @${studio.handle} di CariFotoku`,
+      text: `Cari foto kamu dari sesi @${studio.handle} di CariFotoku`,
+      url: studioUrl,
+    };
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share(shareData);
+        return;
+      }
+      await navigator.clipboard.writeText(studioUrl);
+      setShareMessage("Link studio disalin");
+    } catch {
+      setShareMessage(studioUrl);
+    }
+  }
+
+  return (
+    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
+      <div className="mx-auto w-full max-w-3xl">
+        <Link
+          href="/fotografer"
+          prefetch={false}
+          className="text-xs font-bold text-[#AAA1B8] transition hover:text-white"
+        >
+          ← Semua fotografer
+        </Link>
+
+        <section className="mt-3 overflow-hidden rounded-2xl border border-[#302A3A] bg-[#181520]">
+          <div className="relative h-36 w-full bg-[#23143D] sm:h-48">
+            <DriveThumb
+              fileId={coverFileId}
+              alt={`Foto terbaru dari @${studio.handle}`}
+              size={1200}
+              className="h-full w-full object-cover opacity-80"
+              fallback={<div className="h-full w-full bg-[#2B1B4A]" />}
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#181520] via-[#181520]/30 to-transparent" />
+          </div>
+
+          <div className="relative -mt-10 px-4 pb-4 sm:px-6">
+            <div className="flex items-end gap-3">
+              <PhotographerAvatar
+                handle={studio.handle}
+                avatarUrl={studio.avatarUrl}
+                className="h-20 w-20 border-4 border-[#181520] text-2xl"
+              />
+              <div className="min-w-0 pb-1">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-[#B79CFF]">
+                  Studio fotografer
+                </p>
+                <h1 className="truncate text-xl font-black sm:text-2xl">@{studio.handle}</h1>
+                {studio.topLocation && (
+                  <p className="truncate text-xs text-[#AAA1B8]">📍 Sering di {studio.topLocation}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+                <p className="text-lg font-black">{numberFormat.format(studio.sessionCount)}</p>
+                <p className="text-[11px] text-[#AAA1B8]">sesi</p>
+              </div>
+              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+                <p className="text-lg font-black">{numberFormat.format(studio.photoCount)}</p>
+                <p className="text-[11px] text-[#AAA1B8]">foto</p>
+              </div>
+              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+                <p className="text-lg font-black">{formatShortDate(studio.lastUploadAt)}</p>
+                <p className="text-[11px] text-[#AAA1B8]">upload terakhir</p>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2 text-xs font-bold">
+              <a
+                href={`https://instagram.com/${encodeURIComponent(studio.handle)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center transition hover:border-[#7B4FE0]"
+              >
+                Instagram
+              </a>
+              {waUrl ? (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center text-[#25D366] transition hover:border-[#25D366]"
+                >
+                  WhatsApp
+                </a>
+              ) : (
+                <span className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center text-[#6F6680]">
+                  WhatsApp
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleShare}
+                className="rounded-xl border border-[#302A3A] px-2 py-2.5 transition hover:border-[#7B4FE0]"
+              >
+                Bagikan
+              </button>
+            </div>
+            {shareMessage && (
+              <p className="mt-2 break-all text-center text-[11px] text-[#B79CFF]">{shareMessage}</p>
+            )}
+          </div>
+        </section>
+
+        <section className="mt-6">
+          <div className="flex items-end justify-between gap-3">
+            <h2 className="text-base font-black sm:text-lg">Semua sesi</h2>
+            <p className="text-xs text-[#AAA1B8]">Pilih sesi, lalu cari fotomu</p>
+          </div>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Cari lokasi atau tanggal, misal Ciwidey"
+            className="mt-3 w-full rounded-xl border border-[#302A3A] bg-[#181520] px-4 py-3 text-sm text-white outline-none placeholder:text-[#6F6680] focus:border-[#7B4FE0]"
+          />
+
+          {visibleSessions.length === 0 ? (
+            <p className="mt-4 rounded-2xl border border-[#302A3A] bg-[#181520] p-5 text-center text-xs text-[#AAA1B8]">
+              Tidak ada sesi yang cocok. Coba kata lain.
+            </p>
+          ) : (
+            <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {visibleSessions.map((session) => {
+                const date = formatSessionDayDate(session.session_date);
+                return (
+                  <li key={session.id}>
+                    <Link
+                      href={`/session/${session.id}`}
+                      prefetch={false}
+                      className="flex items-center gap-3 rounded-2xl border border-[#302A3A] bg-[#181520] p-2.5 transition hover:border-[#7B4FE0]"
+                    >
+                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-[#23143D]">
+                        <DriveThumb
+                          fileId={session.cover_file_id}
+                          alt={`Foto sesi ${session.location}`}
+                          size={200}
+                          className="h-full w-full object-cover"
+                          fallback={
+                            <div className="flex h-full w-full items-center justify-center text-2xl">📁</div>
+                          }
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="truncate text-sm font-bold">{session.location}</h3>
+                        <p className="truncate text-[11px] text-[#AAA1B8]">
+                          {date || "Tanggal belum diisi"}
+                        </p>
+                        {session.total_photos > 0 && (
+                          <p className="text-[11px] text-[#AAA1B8]">
+                            {numberFormat.format(session.total_photos)} foto
+                          </p>
+                        )}
+                      </div>
+                      {session.is_new ? (
+                        <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                          Baru
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-lg text-[#6F6680]">›</span>
+                      )}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <BottomNav active="home" />
+    </main>
+  );
+}

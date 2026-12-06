@@ -4,9 +4,9 @@ import { SITE_URL } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 
 const SITE_TITLE =
-  'CariFotoku | Cari Foto Sunmori & Hunting Motor Ciwidey, Lembang'
+  'CariFotoku | Cari Foto Motoran Sunmori & Satmori Ciwidey, Lembang, Cijapati'
 const SITE_DESCRIPTION =
-  'CariFotoku (carifotoku.com): cari foto motor kamu dari sesi hunting fotografer di Ciwidey, Lembang, Cijapati, dan lainnya. Cari lewat plat nomor, model motor, atau warna jaket, lalu unduh foto HD atau chat fotografernya.'
+  'CariFotoku (carifotoku.com): cari foto motoran kamu dari sesi sunmori & satmori di Ciwidey, Lembang, Cijapati, Ciater Subang, Kuningan, dan lainnya. Cari lewat plat nomor, model motor, atau warna jaket, lalu unduh foto HD atau chat fotografernya.'
 
 // Tells Google the site's name and logo (used for the site name and favicon in results).
 const STRUCTURED_DATA = {
@@ -43,8 +43,19 @@ export const metadata: Metadata = {
     'carifotoku',
     'cari fotoku',
     'carifoto',
+    'carifoto ciwidey',
     'cari foto motor',
+    'cari foto motoran',
+    'foto motoran',
     'foto sunmori',
+    'foto satmori',
+    'sunmori lembang',
+    'satmori lembang',
+    'foto lembang',
+    'sunmori cijapati',
+    'satmori cijapati',
+    'foto cijapati',
+    'satmori ciwidey',
     'cari foto ciwidey',
     'foto ciwidey',
     'sunmori ciwidey',

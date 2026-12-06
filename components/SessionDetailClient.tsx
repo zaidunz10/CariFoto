@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InAppBrowserBanner from "@/components/InAppBrowserBanner";
@@ -36,6 +37,7 @@ import {
   type ScannedVehicleJson,
 } from "@/lib/vehicle-scan";
 import { buildWhatsAppMessage, normalizeWhatsAppNumber } from "@/lib/whatsapp";
+import { photographerPath } from "@/lib/photographers";
 
 const EMPTY_FILTERS: PhotoFilters = {
   plateNumber: "",
@@ -100,6 +102,8 @@ export default function SessionDetailClient({
 }: SessionDetailClientProps) {
   const router = useRouter();
   const session = initialSession;
+  const studioPath = photographerPath(session.instagram_link);
+  const studioHandle = session.instagram_link?.trim().replace(/^@+/, "").trim() || "";
 
   const [downloadProgress, setDownloadProgress] = useState({
     current: 0,
@@ -1087,6 +1091,21 @@ export default function SessionDetailClient({
           </div>
         )}
       </header>
+
+      {studioPath && studioHandle && folderStack.length === 0 && (
+        <div className="mx-auto -mt-2 mb-3 flex max-w-[1800px] items-center justify-between gap-3 px-3 text-xs sm:px-6 lg:px-8">
+          <span className="truncate text-[#AAA1B8]">
+            📸 Foto oleh <span className="font-bold text-white">@{studioHandle}</span>
+          </span>
+          <Link
+            href={studioPath}
+            prefetch={false}
+            className="shrink-0 font-bold text-[#B79CFF] transition hover:text-white"
+          >
+            Lihat semua sesinya ›
+          </Link>
+        </div>
+      )}
 
       <InAppBrowserBanner />
 

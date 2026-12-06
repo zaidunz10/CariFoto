@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BottomNav from "@/components/BottomNav";
+import HomeSeoText from "@/components/HomeSeoText";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InAppBrowserBanner from "@/components/InAppBrowserBanner";
 import InAppDownloadFallbackModal, {
@@ -990,9 +991,18 @@ export default function HomeClient({
         {shouldShowSessions && (
           <section className="space-y-4 pb-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-white sm:text-base">
-                Folder Sesi Fotografer
-              </h2>
+              <div className="flex min-w-0 items-baseline gap-3">
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  Folder Sesi Fotografer
+                </h2>
+                <Link
+                  href="/fotografer"
+                  prefetch={false}
+                  className="shrink-0 text-xs font-bold text-[#B79CFF] hover:text-white"
+                >
+                  Lihat per fotografer ›
+                </Link>
+              </div>
               {(selectedLocation || selectedDate) && (
                 <button
                   type="button"
@@ -1121,6 +1131,8 @@ export default function HomeClient({
             )}
           </section>
         )}
+
+        <HomeSeoText />
       </div>
 
       <BottomNav active="home" />

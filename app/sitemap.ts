@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { cacheLife } from "next/cache";
 import { fetchSessionSitemapEntries } from "@/lib/supabase-server";
 import { SITE_URL } from "@/lib/site";
+import { getPhotographerList } from "@/lib/photographer-data";
 
 const BASE_URL = SITE_URL;
 
@@ -13,7 +14,10 @@ async function getCachedSessionEntries() {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const sessions = await getCachedSessionEntries();
+  const [sessions, photographers] = await Promise.all([
+    getCachedSessionEntries(),
+    getPhotographerList(),
+  ]);
 
   const staticEntries: MetadataRoute.Sitemap = [
     {
@@ -30,5 +34,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
-  return [...staticEntries, ...sessionEntries];
+  const photographerEntries: MetadataRoute.Sitemap = [
+    { url: `${BASE_URL}/fotografer`, changeFrequency: "daily", priority: 0.7 },
+    ...photographers.map((p) => ({
+      url: `${BASE_URL}/fotografer/${p.slug}`,
+      lastModified: p.lastUploadAt ? new Date(p.lastUploadAt) : undefined,
+      changeFrequency: "daily" as const,
+      priority: 0.9,
+    })),
+  ];
+
+  return [...staticEntries, ...photographerEntries, ...sessionEntries];
 }
