@@ -22,6 +22,7 @@ import { downloadPhotoCrossPlatform } from "@/lib/client-download";
 import { getPhotoImageUrl } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
 import type { PhotoMetadata, Session } from "@/lib/types";
+import { listLocations, MIN_SESSIONS_FOR_INDEX } from "@/lib/locations";
 import {
   buildSupabaseScanOrFilter,
   rankGlobalPhotosByScan,
@@ -37,6 +38,10 @@ import {
 const PHOTO_METADATA_COLUMNS =
   "id,session_id,drive_file_id,file_name,exif_time,plate_number,bike_model,bike_color,jacket_color";
 const SUPABASE_PAGE_SIZE = 1000;
+// Session cards rendered at first; the rest appear with "Tampilkan lebih banyak".
+// Rendering every session made the home page ~500 KB. Location pages link all sessions.
+const SESSION_PAGE_SIZE = 24;
+const POPULAR_LOCATION_COUNT = 12;
 const MAX_GLOBAL_SCAN_PAGES = 25;
 
 interface HomeClientProps {
@@ -54,6 +59,23 @@ export default function HomeClient({
 
   const [selectedLocation, setSelectedLocation] = useState<string>("");
   const [selectedDate, setSelectedDate] = useState<string>("");
+  // How many session cards to show; starts again from one page when the filter changes.
+  const sessionFilterKey = `${selectedLocation}|${selectedDate}`;
+  const [sessionLimitState, setSessionLimitState] = useState({
+    key: sessionFilterKey,
+    limit: SESSION_PAGE_SIZE,
+  });
+  const sessionLimit =
+    sessionLimitState.key === sessionFilterKey
+      ? sessionLimitState.limit
+      : SESSION_PAGE_SIZE;
+  const popularLocations = useMemo(
+    () =>
+      listLocations(sessions)
+        .filter((l) => l.sessionCount >= MIN_SESSIONS_FOR_INDEX)
+        .slice(0, POPULAR_LOCATION_COUNT),
+    [sessions],
+  );
   const [isSearchTriggered, setIsSearchTriggered] = useState<boolean>(false);
 
   const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
@@ -565,12 +587,12 @@ export default function HomeClient({
         {/* Header Brand */}
         <header className="flex items-center justify-between border-b border-[#302A3A] pb-4">
           <div>
-            <h1 className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
+            <p className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
               CariFoto
-            </h1>
-            <p className="text-xs text-[#AAA1B8] sm:text-sm">
-              Temukan momen berkendaramu
             </p>
+            <h1 className="text-xs font-normal text-[#AAA1B8] sm:text-sm">
+              Cari foto motoran sunmori &amp; satmori kamu
+            </h1>
           </div>
           <div className="flex items-center gap-2">
             <Link
@@ -1043,7 +1065,7 @@ export default function HomeClient({
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {visibleSessions.map((session) => {
+                {visibleSessions.slice(0, sessionLimit).map((session) => {
                   const rawIg = session.instagram_link?.replace(/^@/, "").trim();
                   const normalizedWa = normalizeWhatsAppNumber(
                     session.whatsapp_number,
@@ -1129,10 +1151,27 @@ export default function HomeClient({
                 })}
               </div>
             )}
+
+            {!loadError && visibleSessions.length > sessionLimit && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSessionLimitState({
+                      key: sessionFilterKey,
+                      limit: sessionLimit + SESSION_PAGE_SIZE,
+                    })
+                  }
+                  className="rounded-xl border border-[#302A3A] bg-[#181520] px-5 py-2.5 text-xs font-bold text-white transition hover:border-[#7B4FE0] sm:text-sm"
+                >
+                  Tampilkan lebih banyak ({visibleSessions.length - sessionLimit} sesi lagi)
+                </button>
+              </div>
+            )}
           </section>
         )}
 
-        <HomeSeoText />
+        <HomeSeoText locations={popularLocations} />
       </div>
 
       <BottomNav active="home" />

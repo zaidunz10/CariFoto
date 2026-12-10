@@ -21,12 +21,12 @@ function HomeLoadingFallback() {
       <div className="flex min-h-screen w-full flex-col">
         <header className="flex items-center justify-between border-b border-[#302A3A] pb-4">
           <div>
-            <h1 className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
+            <p className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
               CariFoto
-            </h1>
-            <p className="text-xs text-[#AAA1B8] sm:text-sm">
-              Temukan momen berkendaramu
             </p>
+            <h1 className="text-xs font-normal text-[#AAA1B8] sm:text-sm">
+              Cari foto motoran sunmori &amp; satmori kamu
+            </h1>
           </div>
         </header>
 
