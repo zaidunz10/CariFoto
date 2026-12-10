@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { trackEvent } from "@/lib/analytics";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -448,6 +449,13 @@ export default function SessionDetailClient({
     setIsScanMode(false);
     setAppliedFilters({ ...draftFilters });
     setIsSearchOpen(false);
+    trackEvent("cari_foto", {
+      plat: Boolean(draftFilters.plateNumber),
+      model: Boolean(draftFilters.bikeModel),
+      warna_motor: Boolean(draftFilters.bikeColor),
+      warna_jaket: Boolean(draftFilters.jacketColor),
+      jam: Boolean(draftFilters.exifTimeFrom || draftFilters.exifTimeTo),
+    });
   }
 
   function handleResetFilters() {

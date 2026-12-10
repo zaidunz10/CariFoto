@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { trackEvent } from "@/lib/analytics";
 import {
   ALLOWED_VEHICLE_COLORS,
   type ScannedVehicleJson,
@@ -231,8 +232,14 @@ export default function VehicleScanPanel({
         );
       }
 
+      trackEvent("scan_motor", {
+        plat_terbaca: Boolean(payload.result.plate_number),
+      });
       onScanComplete(payload.result);
     } catch (err) {
+      trackEvent("scan_motor_gagal", {
+        alasan: err instanceof Error ? err.message.slice(0, 90) : "unknown",
+      });
       setScanError(
         err instanceof Error
           ? err.message
@@ -262,6 +269,7 @@ export default function VehicleScanPanel({
       (key) => next[key] === scanResult[key],
     );
     if (unchanged) return;
+    trackEvent("scan_motor_ubah", { kolom: Object.keys(patch).join(",") });
     (onScanEdit ?? onScanComplete)(next);
   }
 

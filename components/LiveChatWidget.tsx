@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { trackEvent } from "@/lib/analytics";
 import InAppDownloadFallbackModal, {
   type InAppFallbackPhoto,
 } from "@/components/InAppDownloadFallbackModal";
@@ -943,6 +944,7 @@ export default function LiveChatWidget({
         .single();
 
       if (error) throw error;
+      trackEvent("live_chat_kirim", { dengan_foto: Boolean(pendingImageFile || attachedPhotoUrl) });
       if (data) {
         setAllMessages((prev) =>
           mergeRealtimeChatMessage(prev, data as ChatMessage),

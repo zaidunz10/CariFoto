@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { CONTACT_EMAIL, CONTACT_PHONE, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
+import Analytics from '@/components/Analytics'
 
 const SITE_TITLE =
   'CariFotoku | Cari Foto Motoran Sunmori & Satmori Ciwidey, Lembang, Cijapati'
@@ -152,6 +153,7 @@ export default function RootLayout({
         />
         <RiderHandoffReceiver />
         {children}
+        <Analytics />
       </body>
     </html>
   )
