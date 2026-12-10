@@ -184,6 +184,9 @@ export async function POST(request: NextRequest) {
             },
           ],
           temperature: 0.1,
+          // The answer is a 4-field JSON. Without a cap OpenRouter reserves credit for the
+          // model's longest possible reply and refuses (402) when the balance is low.
+          max_tokens: 600,
           response_format: { type: "json_object" },
         }),
       });
