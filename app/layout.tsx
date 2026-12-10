@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
-import { CONTACT_EMAIL, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
+import { CONTACT_EMAIL, CONTACT_PHONE, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 
 const SITE_TITLE =
@@ -31,6 +31,7 @@ const STRUCTURED_DATA = {
         'Tempat rider mencari foto motoran dari sesi sunmori dan satmori yang diunggah fotografer jalanan.',
       sameAs: SOCIAL_PROFILES,
       email: CONTACT_EMAIL,
+      telephone: CONTACT_PHONE,
       address: {
         '@type': 'PostalAddress',
         addressLocality: 'Bandung',
@@ -41,6 +42,7 @@ const STRUCTURED_DATA = {
         '@type': 'ContactPoint',
         contactType: 'customer support',
         email: CONTACT_EMAIL,
+        telephone: CONTACT_PHONE,
         availableLanguage: ['id'],
       },
     },

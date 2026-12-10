@@ -7,5 +7,8 @@ export const SITE_URL = (
 // Official social profiles. Listed as sameAs in the structured data so search engines
 // and AI assistants know they belong to the same business as this website.
 export const CONTACT_EMAIL = "zaidun@carifotoku.com";
+/** International format for tel: links and structured data; display form for people. */
+export const CONTACT_PHONE = "+6289604224173";
+export const CONTACT_PHONE_DISPLAY = "0896-0422-4173";
 export const INSTAGRAM_URL = "https://www.instagram.com/carifoto.official/";
 export const SOCIAL_PROFILES = [INSTAGRAM_URL];

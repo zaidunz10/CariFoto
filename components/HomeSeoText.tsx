@@ -1,6 +1,12 @@
 import Link from "next/link";
 import type { LocationSummary } from "@/lib/locations";
-import { CONTACT_EMAIL, INSTAGRAM_URL } from "@/lib/site";
+import {
+  CONTACT_EMAIL,
+  CONTACT_PHONE,
+  CONTACT_PHONE_DISPLAY,
+  INSTAGRAM_URL,
+} from "@/lib/site";
+import { InfoLinks } from "@/components/InfoPage";
 
 // Short visible text for search engines and new visitors. Google ranks on what is
 // on the page, not on the meta keywords tag, so the main search terms live here.
@@ -142,9 +148,18 @@ export default function HomeSeoText({
           className="font-bold text-[#B79CFF] hover:text-white"
         >
           {CONTACT_EMAIL}
+        </a>{" "}
+        atau telepon{" "}
+        <a
+          href={`tel:${CONTACT_PHONE}`}
+          className="font-bold text-[#B79CFF] hover:text-white"
+        >
+          {CONTACT_PHONE_DISPLAY}
         </a>
         .
       </p>
+
+      <InfoLinks className="mt-4 text-xs" />
 
       <script
         type="application/ld+json"
