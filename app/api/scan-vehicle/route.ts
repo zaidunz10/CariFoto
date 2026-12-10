@@ -5,51 +5,60 @@ import {
 } from "@/lib/vehicle-scan";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-// Tried in order: a strong, low-cost vision model first, then a second vision model from another vendor.
-// Override with OPENROUTER_MODEL (one id, or several separated by commas).
-const DEFAULT_OPENROUTER_MODELS = ["google/gemini-4-hydrogen", "openai/gpt-6.2-sol"];
+// Best model first. When one is overloaded (503), out of quota on every key (429) or retired (404),
+// the next one is tried. Override with GEMINI_MODELS (comma-separated, same order rule).
+// The old single GEMINI_MODEL variable is ignored on purpose: it pinned a "lite" model.
+const DEFAULT_GEMINI_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+];
 
-interface OpenRouterChatResponse {
-  choices?: Array<{
-    message?: {
-      content?: string | Array<{ type?: string; text?: string }> | null;
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+        thought?: boolean;
+      }>;
     };
-    finish_reason?: string;
+    finishReason?: string;
   }>;
   error?: {
-    code?: number | string;
+    code?: number;
     message?: string;
+    status?: string;
   };
 }
 
-function getConfiguredOpenRouterApiKey(): string | null {
-  return process.env.OPENROUTER_API_KEY?.trim() || null;
-}
+function getConfiguredGeminiApiKeys(): string[] {
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_1,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    process.env.GEMINI_API_KEY_4,
+    ...(process.env.GEMINI_API_KEYS?.split(/[\s,]+/) || []),
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    process.env.GOOGLE_AI_API_KEY,
+  ];
 
-function getConfiguredModels(): string[] {
-  const configured = (process.env.OPENROUTER_MODEL || "")
-    .split(/[\s,]+/)
-    .map((model) => model.trim())
-    .filter(Boolean);
-  return configured.length > 0 ? configured : DEFAULT_OPENROUTER_MODELS;
-}
+  const seen = new Set<string>();
+  const keys: string[] = [];
 
-/** Errors worth retrying with the next model (model unavailable, overloaded, provider down). */
-function shouldTryNextModel(status: number): boolean {
-  return status === 404 || status === 408 || status === 429 || status >= 500;
-}
-
-function readMessageText(payload: OpenRouterChatResponse): string {
-  const content = payload.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content.trim();
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => (typeof part?.text === "string" ? part.text : ""))
-      .join("\n")
-      .trim();
+  for (const raw of candidates) {
+    const cleaned = raw?.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    keys.push(cleaned);
   }
-  return "";
+
+  return keys;
+}
+
+function isRetryableKeyStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 429 || status >= 500;
 }
 
 async function extractImagePayload(request: NextRequest): Promise<{
@@ -91,7 +100,10 @@ async function extractImagePayload(request: NextRequest): Promise<{
     throw new Error("Data gambar tidak ditemukan.");
   }
 
-  const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+  const cleanBase64 = body.imageBase64.replace(
+    /^data:image\/[a-zA-Z0-9.+-]+;base64,/,
+    "",
+  );
   const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
   if (approxBytes > MAX_IMAGE_BYTES) {
     throw new Error("Ukuran foto maksimal 10 MB.");
@@ -108,33 +120,30 @@ async function extractImagePayload(request: NextRequest): Promise<{
   };
 }
 
-function getReadableAiError(status: number, rawMessage?: string): string {
+function getReadableGeminiError(status: number, rawMessage?: string): string {
   if (status === 400) {
     return "Foto tidak dapat diproses oleh AI. Coba gunakan foto JPG/PNG yang lebih jelas.";
   }
   if (status === 401 || status === 403) {
-    return "OPENROUTER_API_KEY tidak valid atau tidak punya akses ke model AI.";
-  }
-  if (status === 402) {
-    return "Saldo kredit OpenRouter habis. Isi ulang kredit untuk mengaktifkan scan motor AI.";
+    return "GEMINI_API_KEY tidak valid atau belum memiliki akses Gemini API.";
   }
   if (status === 429) {
     return "Batas permintaan AI sedang penuh. Silakan tunggu beberapa detik dan coba lagi.";
   }
-  if (rawMessage?.toLowerCase().includes("safety") || rawMessage?.toLowerCase().includes("moderation")) {
+  if (rawMessage?.toLowerCase().includes("safety")) {
     return "Foto ditolak oleh filter keamanan AI. Silakan unggah foto kendaraan lain.";
   }
   return "Gagal memindai foto motor dengan AI. Silakan coba lagi.";
 }
 
 export async function POST(request: NextRequest) {
-  const apiKey = getConfiguredOpenRouterApiKey();
+  const apiKeys = getConfiguredGeminiApiKeys();
 
-  if (!apiKey) {
+  if (apiKeys.length === 0) {
     return NextResponse.json(
       {
         error:
-          "OPENROUTER_API_KEY belum dikonfigurasi di .env.local / server. Tambahkan OPENROUTER_API_KEY untuk mengaktifkan fitur scan motor AI.",
+          "GEMINI_API_KEY belum dikonfigurasi di .env.local / server. Tambahkan GEMINI_API_KEY untuk mengaktifkan fitur scan motor AI.",
       },
       { status: 500 },
     );
@@ -155,95 +164,133 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const models = getConfiguredModels();
-  const imageDataUrl = `data:${imagePayload.mimeType};base64,${imagePayload.base64}`;
+  const configuredModels = (process.env.GEMINI_MODELS || "")
+    .split(/[\s,]+/)
+    .map((model) => model.trim())
+    .filter(Boolean);
+  const modelsToTry =
+    configuredModels.length > 0 ? configuredModels : DEFAULT_GEMINI_MODELS;
 
   try {
     let lastStatus = 502;
     let lastMessage = "";
 
-    for (const model of models) {
-      const aiResponse = await fetch(OPENROUTER_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-          "HTTP-Referer": "https://carifotoku.com",
-          "X-Title": "CariFoto",
-        },
-        signal: AbortSignal.timeout(30000),
-        body: JSON.stringify({
-          model,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: VEHICLE_SCAN_PROMPT },
-                { type: "image_url", image_url: { url: imageDataUrl } },
-              ],
+    for (const model of modelsToTry) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      let shouldTryNextModel = false;
+
+      for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex += 1) {
+        const apiKey = apiKeys[keyIndex];
+
+        let geminiResponse: Response;
+        try {
+          geminiResponse = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
             },
-          ],
-          temperature: 0.1,
-          // The answer is a 4-field JSON. Without a cap OpenRouter reserves credit for the
-          // model's longest possible reply and refuses (402) when the balance is low.
-          max_tokens: 600,
-          response_format: { type: "json_object" },
-        }),
-      });
+            signal: AbortSignal.timeout(20000),
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    { text: VEHICLE_SCAN_PROMPT },
+                    {
+                      inline_data: {
+                        mime_type: imagePayload.mimeType,
+                        data: imagePayload.base64,
+                      },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                temperature: 0.1,
+                responseMimeType: "application/json",
+              },
+            }),
+          });
+        } catch (fetchError) {
+          // A slow or unreachable model should not end the scan: move on to the next model.
+          console.error("Gemini scan request failed:", { model, fetchError });
+          lastStatus = 504;
+          lastMessage = "timeout";
+          shouldTryNextModel = true;
+          break;
+        }
 
-      const payload = (await aiResponse
-        .json()
-        .catch(() => ({}))) as OpenRouterChatResponse;
+        const payload = (await geminiResponse
+          .json()
+          .catch(() => ({}))) as GeminiGenerateContentResponse;
 
-      if (!aiResponse.ok || payload.error) {
-        lastStatus = aiResponse.ok
-          ? Number(payload.error?.code) || 502
-          : aiResponse.status;
-        lastMessage = payload.error?.message || "";
-        console.error("OpenRouter scan error:", {
-          model,
-          status: lastStatus,
-          detail: lastMessage,
-        });
+        if (!geminiResponse.ok) {
+          lastStatus = geminiResponse.status;
+          lastMessage = payload.error?.message || "";
+          console.error("Gemini scan error:", {
+            model,
+            keySlot: keyIndex + 1,
+            status: geminiResponse.status,
+            detail: lastMessage,
+          });
 
-        if (shouldTryNextModel(lastStatus)) continue;
+          // The model itself is busy or gone: another key will not help, move to the next model.
+          if (
+            geminiResponse.status === 404 ||
+            geminiResponse.status === 503 ||
+            geminiResponse.status === 500
+          ) {
+            shouldTryNextModel = true;
+            break;
+          }
 
-        return NextResponse.json(
-          { error: getReadableAiError(lastStatus, lastMessage) },
-          { status: lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502 },
-        );
-      }
+          // This key is out of quota or rejected: try the next key, then the next model.
+          if (isRetryableKeyStatus(geminiResponse.status)) {
+            if (keyIndex < apiKeys.length - 1) continue;
+            shouldTryNextModel = true;
+            break;
+          }
 
-      const rawText = readMessageText(payload);
-      if (!rawText) {
-        lastStatus = 502;
-        lastMessage = "empty response";
-        continue;
-      }
+          return NextResponse.json(
+            {
+              error: getReadableGeminiError(geminiResponse.status, lastMessage),
+            },
+            {
+              status:
+                geminiResponse.status >= 400 ? geminiResponse.status : 502,
+            },
+          );
+        }
 
-      try {
+        const rawText = (payload.candidates?.[0]?.content?.parts || [])
+          .filter((part) => !part.thought && typeof part.text === "string")
+          .map((part) => part.text || "")
+          .join("\n")
+          .trim();
+
+        if (!rawText) {
+          return NextResponse.json(
+            {
+              error:
+                "AI tidak mengembalikan hasil analisis untuk foto ini. Coba unggah foto yang lebih terang.",
+            },
+            { status: 502 },
+          );
+        }
+
         const result = parseAndNormalizeVehicleScanResponse(rawText);
         return NextResponse.json({ result, model }, { status: 200 });
-      } catch (parseError) {
-        console.error("OpenRouter scan parse error:", { model, parseError });
-        lastStatus = 502;
-        lastMessage = "invalid json";
       }
-    }
 
-    if (lastMessage === "empty response" || lastMessage === "invalid json") {
-      return NextResponse.json(
-        {
-          error:
-            "AI tidak mengembalikan hasil analisis untuk foto ini. Coba unggah foto yang lebih terang.",
-        },
-        { status: 502 },
-      );
+      if (!shouldTryNextModel) {
+        break;
+      }
     }
 
     return NextResponse.json(
-      { error: getReadableAiError(lastStatus, lastMessage) },
-      { status: lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502 },
+      { error: getReadableGeminiError(lastStatus, lastMessage) },
+      { status: lastStatus >= 400 ? lastStatus : 502 },
     );
   } catch (error) {
     console.error("Scan vehicle unexpected error:", error);
