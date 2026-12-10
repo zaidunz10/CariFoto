@@ -1,4 +1,4 @@
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { SITE_URL } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
@@ -29,6 +29,14 @@ const STRUCTURED_DATA = {
       logo: `${SITE_URL}/icon.png`,
     },
   ],
+}
+
+// One viewport tag (a manual <meta> in <head> was added next to Next.js's default one).
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#100E17',
 }
 
 export const metadata: Metadata = {
@@ -94,10 +102,6 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id" suppressHydrationWarning>
-      <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <meta name="theme-color" content="#100E17" />
-      </head>
       <body className="bg-[#100E17] text-white antialiased min-h-screen selection:bg-[#7B4FE0] selection:text-white" suppressHydrationWarning>
         <script
           type="application/ld+json"

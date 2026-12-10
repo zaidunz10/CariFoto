@@ -3,6 +3,8 @@ import { cacheLife } from "next/cache";
 import { fetchSessionSitemapEntries } from "@/lib/supabase-server";
 import { SITE_URL } from "@/lib/site";
 import { getPhotographerList } from "@/lib/photographer-data";
+import { getLocationList } from "@/lib/location-data";
+import { MIN_SESSIONS_FOR_INDEX } from "@/lib/locations";
 
 const BASE_URL = SITE_URL;
 
@@ -14,9 +16,10 @@ async function getCachedSessionEntries() {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [sessions, photographers] = await Promise.all([
+  const [sessions, photographers, locations] = await Promise.all([
     getCachedSessionEntries(),
     getPhotographerList(),
+    getLocationList(),
   ]);
 
   const staticEntries: MetadataRoute.Sitemap = [
@@ -44,5 +47,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
-  return [...staticEntries, ...photographerEntries, ...sessionEntries];
+  const locationEntries: MetadataRoute.Sitemap = [
+    { url: `${BASE_URL}/lokasi`, changeFrequency: "daily", priority: 0.8 },
+    ...locations.filter((l) => l.sessionCount >= MIN_SESSIONS_FOR_INDEX).map((l) => ({
+      url: `${BASE_URL}/lokasi/${l.slug}`,
+      lastModified: l.latestDate ? new Date(`${l.latestDate}T00:00:00`) : undefined,
+      changeFrequency: "daily" as const,
+      priority: 0.9,
+    })),
+  ];
+
+  return [...staticEntries, ...locationEntries, ...photographerEntries, ...sessionEntries];
 }

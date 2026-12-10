@@ -821,10 +821,12 @@ export default function SessionDetailClient({
             )}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden text-center text-xs font-bold text-[#AAA1B8] sm:text-sm">
-            <span className="shrink-0 text-[#7B4FE0]">📁</span>
-            <span className="shrink-0">Sesi</span>
-            <span className="hidden truncate text-white sm:inline">
+          <h1 className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden text-center text-xs font-bold text-[#AAA1B8] sm:text-sm">
+            <span className="shrink-0 text-[#7B4FE0]" aria-hidden="true">📁</span>
+            <span className="shrink-0">
+              Sesi<span className="sr-only"> foto {session.location}</span>
+            </span>
+            <span className="hidden truncate text-white sm:inline" aria-hidden="true">
               / {session.location}
             </span>
             {folderStack.map((f) => (
@@ -832,7 +834,7 @@ export default function SessionDetailClient({
                 / {f.name}
               </span>
             ))}
-          </div>
+          </h1>
 
           {multiSelectMode && (
             <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
