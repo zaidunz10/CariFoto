@@ -1,3 +1,4 @@
+import { trackEvent } from "./analytics";
 import { sanitizeDownloadFilename } from "./drive";
 import type { DriveItem } from "./types";
 
@@ -181,6 +182,7 @@ export async function downloadPhotoCrossPlatform(
   options?: { allowShareSheet?: boolean },
 ): Promise<DownloadPhotoResult> {
   const filename = sanitizeDownloadFilename(photo.name);
+  trackEvent("unduh_foto", { sumber: "drive" });
   const downloadUrl = buildDriveDownloadUrl(photo.id, filename, false);
   const inlineUrl = buildDriveDownloadUrl(photo.id, filename, true);
   const inApp = detectInAppBrowser(
@@ -226,6 +228,7 @@ export async function downloadDirectImageUrlCrossPlatform(
   options?: { allowShareSheet?: boolean },
 ): Promise<DownloadPhotoResult> {
   const filename = sanitizeDownloadFilename(fileName);
+  trackEvent("unduh_foto", { sumber: "chat" });
   const inApp = detectInAppBrowser(
     typeof navigator !== "undefined" ? navigator.userAgent : "",
   );

@@ -73,6 +73,13 @@ export default function TermsPage() {
         dan nama file fotonya. Kami akan meneruskannya ke fotografer atau
         menyembunyikan foto tersebut.
       </p>
+      <p>
+        Untuk mengetahui berapa banyak pengunjung dan fitur apa yang paling
+        sering dipakai, CariFotoku memakai Google Analytics. Yang dicatat hanya
+        statistik umum seperti halaman yang dibuka, asal kunjungan, dan
+        pemakaian fitur (misalnya scan atau unduh foto), tanpa nama, nomor
+        telepon, atau plat nomor kamu.
+      </p>
 
       <h2>6. Untuk fotografer</h2>
       <p>
