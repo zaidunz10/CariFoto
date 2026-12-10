@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import InfoPage from "@/components/InfoPage";
-import { CONTACT_EMAIL, INSTAGRAM_URL } from "@/lib/site";
+import { CONTACT_EMAIL, INSTAGRAM_URL, PLAY_STORE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Tentang CariFotoku",
@@ -40,9 +40,13 @@ export default function AboutPage() {
 
       <h2>Untuk fotografer</h2>
       <p>
-        Fotografer mengunggah foto per sesi, dan setiap fotografer punya halaman
-        studio sendiri. Foto tetap milik fotografernya. Ingin bergabung? Hubungi
-        kami lewat halaman <Link href="/kontak">Kontak</Link>.
+        Fotografer mengunggah foto per sesi lewat aplikasi CariFoto, dan setiap
+        fotografer punya halaman studio sendiri. Foto tetap milik fotografernya.
+        Ingin bergabung?{" "}
+        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">
+          Download aplikasinya di Play Store
+        </a>
+        , atau hubungi kami lewat halaman <Link href="/kontak">Kontak</Link>.
       </p>
 
       <h2>Siapa kami</h2>

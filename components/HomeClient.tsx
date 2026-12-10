@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BottomNav from "@/components/BottomNav";
 import HomeSeoText from "@/components/HomeSeoText";
+import PhotographerAppCta from "@/components/PhotographerAppCta";
+import ManualPhotoSearch from "@/components/ManualPhotoSearch";
+import { trackEvent } from "@/lib/analytics";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InAppBrowserBanner from "@/components/InAppBrowserBanner";
 import InAppDownloadFallbackModal, {
@@ -48,20 +51,33 @@ const MAX_GLOBAL_SCAN_PAGES = 25;
 interface HomeClientProps {
   initialSessions: Session[];
   initialError?: string | null;
+  /**
+   * Location page mode (/lokasi/...): the sessions passed in all belong to this location,
+   * so the location picker, home header and home-only sections are hidden and the search
+   * (dates, folder list, Scan Motor AI) works inside this one location.
+   */
+  lockedLocation?: string;
 }
 
 export default function HomeClient({
   initialSessions,
   initialError = null,
+  lockedLocation,
 }: HomeClientProps) {
+  const isLocationPage = Boolean(lockedLocation);
   const [sessions, setSessions] = useState<Session[]>(initialSessions);
   const [loadError, setLoadError] = useState<string | null>(initialError);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  const [selectedLocation, setSelectedLocation] = useState<string>("");
+  const [selectedLocation, setSelectedLocation] = useState<string>(
+    lockedLocation ?? "",
+  );
   const [selectedDate, setSelectedDate] = useState<string>("");
+  // Typed location search ("lemb" matches "Satmori Lembang" and "Morning Ride Lembang").
+  // A tapped chip (selectedLocation) is an exact match and wins over the typed text.
+  const [locationQuery, setLocationQuery] = useState<string>("");
   // How many session cards to show; starts again from one page when the filter changes.
-  const sessionFilterKey = `${selectedLocation}|${selectedDate}`;
+  const sessionFilterKey = `${selectedLocation}|${locationQuery}|${selectedDate}`;
   const [sessionLimitState, setSessionLimitState] = useState({
     key: sessionFilterKey,
     limit: SESSION_PAGE_SIZE,
@@ -79,7 +95,12 @@ export default function HomeClient({
   );
   const [isSearchTriggered, setIsSearchTriggered] = useState<boolean>(false);
 
-  const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
+  // "Cari Motor": one entry, then the rider picks how: upload a photo for the AI (scan) or
+  // type plate/model/colours (manual). Both search every photographer's photos in scope.
+  const [isMotorSearchOpen, setIsMotorSearchOpen] = useState<boolean>(false);
+  const [motorSearchMode, setMotorSearchMode] = useState<"scan" | "manual">(
+    "scan",
+  );
   const [scanResult, setScanResult] = useState<ScannedVehicleJson | null>(null);
   const [scanScopeMode, setScanScopeMode] = useState<
     "idle" | "scoped" | "global"
@@ -160,6 +181,7 @@ export default function HomeClient({
   const shouldShowSessions = Boolean(
     isSearchTriggered ||
       selectedLocation ||
+      locationQuery ||
       selectedDate ||
       sessions.length > 0 ||
       loadError,
@@ -220,6 +242,27 @@ export default function HomeClient({
     });
   }, [sessions]);
 
+  const locationQueryNeedle = locationQuery.trim().toLowerCase();
+
+  const matchingLocations = useMemo(
+    () =>
+      locationQueryNeedle
+        ? availableLocations.filter((loc) =>
+            loc.toLowerCase().includes(locationQueryNeedle),
+          )
+        : availableLocations,
+    [availableLocations, locationQueryNeedle],
+  );
+
+  // Range for the date picker: oldest to newest session date.
+  const sessionDateRange = useMemo(() => {
+    const dates = sessions
+      .map((s) => s.session_date?.substring(0, 10))
+      .filter((d): d is string => Boolean(d) && d !== "null")
+      .sort();
+    return { min: dates[0] ?? "", max: dates[dates.length - 1] ?? "" };
+  }, [sessions]);
+
   // Tanggal unik untuk lokasi yang dipilih, urut terbaru dulu
   const availableDatesForLocation = useMemo(() => {
     if (!selectedLocation) return [];
@@ -239,8 +282,10 @@ export default function HomeClient({
     const locNeedle = selectedLocation.trim().toLowerCase();
 
     const filtered = sessions.filter((s) => {
-      const matchLoc =
-        !locNeedle || s.location?.trim().toLowerCase() === locNeedle;
+      const sessionLoc = s.location?.trim().toLowerCase() ?? "";
+      const matchLoc = locNeedle
+        ? sessionLoc === locNeedle
+        : !locationQueryNeedle || sessionLoc.includes(locationQueryNeedle);
       const matchDate =
         !selectedDate || s.session_date?.substring(0, 10) === selectedDate;
       return matchLoc && matchDate;
@@ -285,6 +330,7 @@ export default function HomeClient({
   }, [
     sessions,
     selectedLocation,
+    locationQueryNeedle,
     selectedDate,
     activeUserId,
     activeUserEmail,
@@ -466,18 +512,18 @@ export default function HomeClient({
 
   const scanScopeLabel = useMemo(() => {
     if (scanScopeMode === "idle") {
-      return "Menunggu pilih Event & Tanggal";
+      return "Menunggu pilih lokasi & tanggal hunting";
     }
     if (scanScopeMode === "global") {
       return `🌐 Global • Semua Event & Tanggal (${scanTargetSessions.length} sesi)`;
     }
     if (scanLocation && scanDate) {
-      return `📍 ${scanLocation} • 📅 ${scanDate} (${scanTargetSessions.length} sesi)`;
+      return `📍 ${scanLocation} • 📅 ${formatSessionDayDate(scanDate) || scanDate} (${scanTargetSessions.length} sesi)`;
     }
     if (scanLocation) {
       return `📍 ${scanLocation} • Semua Tanggal (${scanTargetSessions.length} sesi)`;
     }
-    return `📅 ${scanDate} (${scanTargetSessions.length} sesi)`;
+    return `📅 ${formatSessionDayDate(scanDate) || scanDate} (${scanTargetSessions.length} sesi)`;
   }, [
     scanScopeMode,
     scanLocation,
@@ -582,10 +628,114 @@ export default function HomeClient({
     }
   }
 
+  // Scan and manual search look in the chosen location and/or date (every photographer's
+  // sessions there), or everywhere when nothing is chosen.
+  function applyMotorSearchScope() {
+    setScanLocation(selectedLocation);
+    if (selectedLocation && selectedDate) {
+      setScanDate(selectedDate);
+      setScanScopeMode("scoped");
+    } else {
+      // Missing location or date: the picker below asks for it before any photo is matched.
+      setScanDate("");
+      setScanScopeMode("idle");
+    }
+  }
+
+  // After a scan or manual entry the rider must say where and when they rode: photos are
+  // only matched inside one location and one hunting date.
+  const isHuntingScopeMissing = Boolean(scanResult) && scanScopeMode === "idle";
+  const huntingScopePicker = (
+    <div
+      className={`space-y-3 rounded-xl ${
+        isHuntingScopeMissing
+          ? "border border-amber-400/60 bg-amber-400/10 p-3"
+          : ""
+      }`}
+    >
+      <div>
+        <p className="text-xs font-bold text-white sm:text-sm">
+          {isHuntingScopeMissing
+            ? "⚠️ Pilih lokasi & tanggal hunting dulu"
+            : "📅 Lokasi & Tanggal Hunting"}
+        </p>
+        <p className="text-[11px] text-[#AAA1B8]">
+          {isHuntingScopeMissing
+            ? "Data motor kamu sudah siap. Pilih di mana dan kapan kamu riding, fotomu langsung dicari dari semua fotografer di sesi itu."
+            : "Ganti lokasi atau tanggal untuk mencari di sesi lain."}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="text-[11px] font-bold text-[#AAA1B8]">
+          📍 Lokasi hunting
+          <select
+            value={scanLocation}
+            disabled={isLocationPage}
+            onChange={(event) => {
+              setScanLocation(event.target.value);
+              setScanDate("");
+              setScanScopeMode("idle");
+              setSelectedScanPhoto(null);
+            }}
+            className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0] disabled:opacity-70"
+          >
+            <option value="">-- Pilih Lokasi --</option>
+            {availableLocations.map((loc) => (
+              <option key={loc} value={loc}>
+                {loc}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="text-[11px] font-bold text-[#AAA1B8]">
+          📅 Tanggal hunting
+          <select
+            value={scanDate}
+            disabled={!scanLocation}
+            onChange={(event) => {
+              const nextDate = event.target.value;
+              setSelectedScanPhoto(null);
+              setScanDate(nextDate);
+              setScanScopeMode(nextDate ? "scoped" : "idle");
+            }}
+            className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <option value="">
+              {!scanLocation
+                ? "Pilih lokasi dulu"
+                : availableDatesForScanLocation.length === 0
+                  ? "Belum ada tanggal di lokasi ini"
+                  : "-- Pilih Tanggal --"}
+            </option>
+            {availableDatesForScanLocation.map((date) => (
+              <option key={date} value={date}>
+                {formatSessionDayDate(date) || date}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+
+  // On a location page this sits inside that page's <main>.
+  const Root = isLocationPage ? "div" : "main";
+
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-6 pb-28 text-white sm:px-8 lg:px-12">
-      <div className="flex min-h-screen w-full flex-col">
+    <Root
+      className={
+        isLocationPage
+          ? "w-full text-white"
+          : "min-h-screen w-full bg-[#100E17] px-4 py-6 pb-28 text-white sm:px-8 lg:px-12"
+      }
+    >
+      <div
+        className={`flex w-full flex-col ${isLocationPage ? "" : "min-h-screen"}`}
+      >
         {/* Header Brand */}
+        {!isLocationPage && (
         <header className="flex items-center justify-between border-b border-[#302A3A] pb-4">
           <div>
             <p className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
@@ -604,6 +754,7 @@ export default function HomeClient({
             </Link>
           </div>
         </header>
+        )}
 
         <div className="mt-4">
           <InAppBrowserBanner compact />
@@ -611,19 +762,46 @@ export default function HomeClient({
 
         {/* Filter Card Container */}
         <section className="my-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-4 shadow-xl sm:p-6">
-          <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div
+            className={`mb-4 grid grid-cols-1 gap-4 ${isLocationPage ? "" : "md:grid-cols-2"}`}
+          >
             {/* Lokasi / Event */}
+            {!isLocationPage && (
             <div>
-              <label className="mb-2 block text-xs font-bold text-white sm:text-sm">
-                📍 Pilih Lokasi / Event
+              <label
+                htmlFor="cari-lokasi"
+                className="mb-2 block text-xs font-bold text-white sm:text-sm"
+              >
+                📍 Cari Lokasi / Event
               </label>
+              <div className="relative mb-2">
+                <input
+                  id="cari-lokasi"
+                  type="search"
+                  value={locationQuery}
+                  onChange={(e) => {
+                    setLocationQuery(e.target.value);
+                    setSelectedLocation("");
+                    setSelectedDate("");
+                    setIsSearchTriggered(true);
+                  }}
+                  placeholder="Ketik lokasi, misal Lembang atau Cijapati"
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-[#302A3A] bg-[#100E17] px-3.5 py-2.5 text-sm text-white placeholder:text-[#6F6680] focus:border-[#7B4FE0] focus:outline-none"
+                />
+              </div>
               {availableLocations.length === 0 ? (
                 <p className="py-1 text-xs text-[#AAA1B8]">
                   Belum ada data lokasi sesi.
                 </p>
+              ) : matchingLocations.length === 0 ? (
+                <p className="py-1 text-xs text-[#AAA1B8]">
+                  Lokasi &ldquo;{locationQuery.trim()}&rdquo; belum ada. Coba
+                  kata lain.
+                </p>
               ) : (
                 <div className="no-scrollbar flex w-full gap-2 overflow-x-auto pb-2 pt-1">
-                  {availableLocations.map((loc) => {
+                  {matchingLocations.map((loc) => {
                     const isSelected =
                       selectedLocation.toLowerCase() === loc.toLowerCase();
                     return (
@@ -648,15 +826,43 @@ export default function HomeClient({
                 </div>
               )}
             </div>
+            )}
 
             {/* Tanggal Hunting */}
             <div>
-              <label className="mb-2 block text-xs font-bold text-white sm:text-sm">
-                📅 Pilih Tanggal Hunting
+              <label
+                htmlFor="cari-tanggal"
+                className="mb-2 block text-xs font-bold text-white sm:text-sm"
+              >
+                📅 Cari Tanggal Hunting
               </label>
+              <div className="mb-2 flex gap-2">
+                <input
+                  id="cari-tanggal"
+                  type="date"
+                  value={selectedDate}
+                  min={sessionDateRange.min || undefined}
+                  max={sessionDateRange.max || undefined}
+                  onChange={(e) => {
+                    setSelectedDate(e.target.value);
+                    setIsSearchTriggered(true);
+                  }}
+                  className="min-w-0 flex-1 rounded-xl border border-[#302A3A] bg-[#100E17] px-3.5 py-2 text-sm text-white [color-scheme:dark] focus:border-[#7B4FE0] focus:outline-none"
+                />
+                {selectedDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate("")}
+                    className="shrink-0 rounded-xl border border-[#302A3A] px-3 text-xs font-bold text-[#AAA1B8] hover:border-[#7B4FE0] hover:text-white"
+                  >
+                    Semua tanggal
+                  </button>
+                )}
+              </div>
               {!selectedLocation ? (
                 <p className="py-1 text-xs text-[#AAA1B8]">
-                  Pilih Lokasi / Event terlebih dahulu
+                  Pilih tanggal di atas, atau pilih lokasi untuk melihat tanggal
+                  yang tersedia.
                 </p>
               ) : availableDatesForLocation.length === 0 ? (
                 <p className="py-1 text-xs text-[#AAA1B8]">
@@ -680,7 +886,7 @@ export default function HomeClient({
                             : "border border-[#302A3A] bg-[#100E17] text-[#AAA1B8] hover:border-[#7B4FE0]"
                         }`}
                       >
-                        {date}
+                        {formatSessionDayDate(date) || date}
                       </button>
                     );
                   })}
@@ -689,7 +895,7 @@ export default function HomeClient({
             </div>
           </div>
 
-          {/* Tombol Cari & Scan AI Global */}
+          {/* Tombol Cari Folder Sesi & Cari Motor */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
@@ -701,23 +907,113 @@ export default function HomeClient({
 
             <button
               type="button"
-              onClick={() => setIsScanOpen((prev) => !prev)}
-              className={`flex w-full cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-xl border py-3 text-sm font-bold transition-all sm:text-base ${
-                isScanOpen || scanResult
+              onClick={() => setIsMotorSearchOpen((prev) => !prev)}
+              className={`flex w-full cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border py-2 text-sm font-bold transition-all sm:text-base ${
+                isMotorSearchOpen || scanResult
                   ? "border-[#7B4FE0] bg-[#7B4FE0]/20 text-white shadow-lg shadow-[#7B4FE0]/20"
                   : "border-[#7B4FE0]/50 bg-[#100E17] text-[#D9CBFF] hover:border-[#7B4FE0] hover:text-white"
               }`}
             >
-              <span>📷</span>{" "}
-              {selectedLocation && selectedDate
-                ? `Scan Motor (${selectedLocation})`
-                : selectedLocation
-                  ? `Scan Motor (${selectedLocation})`
-                  : "Scan Motor Global (AI)"}
+              <span>
+                🏍️{" "}
+                {selectedLocation
+                  ? `Cari Motor di ${selectedLocation}`
+                  : "Cari Motor Kamu"}
+              </span>
+              <span className="text-[11px] font-normal text-[#AAA1B8]">
+                {selectedDate
+                  ? `${formatSessionDayDate(selectedDate)} • semua fotografer`
+                  : "Scan atau isi manual • semua fotografer"}
+              </span>
             </button>
           </div>
 
-          {(isScanOpen || scanResult) && (
+          {isMotorSearchOpen && (
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-bold text-white sm:text-sm">
+                Mau cari pakai apa?
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    {
+                      mode: "scan",
+                      title: "📷 Scan Motor (AI)",
+                      hint: "Upload 1 foto motor kamu",
+                    },
+                    {
+                      mode: "manual",
+                      title: "🔎 Isi Manual",
+                      hint: "Plat, model, warna motor & jaket",
+                    },
+                  ] as const
+                ).map((option) => {
+                  const active = motorSearchMode === option.mode;
+                  return (
+                    <button
+                      key={option.mode}
+                      type="button"
+                      onClick={() => {
+                        if (option.mode === motorSearchMode) return;
+                        // Each way has its own results: switching starts clean.
+                        setMotorSearchMode(option.mode);
+                        setScanResult(null);
+                        setSelectedScanPhoto(null);
+                        setMetadataError(null);
+                        setScanScopeMode("idle");
+                        setScanLocation("");
+                        setScanDate("");
+                      }}
+                      className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                        active
+                          ? "border-[#7B4FE0] bg-[#7B4FE0]/25 text-white"
+                          : "border-[#302A3A] bg-[#100E17] text-[#AAA1B8] hover:border-[#7B4FE0]"
+                      }`}
+                    >
+                      <span className="block text-xs font-bold sm:text-sm">
+                        {option.title}
+                      </span>
+                      <span className="mt-0.5 block text-[11px]">{option.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {isMotorSearchOpen && motorSearchMode === "manual" && (
+            <div className="mt-4">
+              <ManualPhotoSearch
+                scopeLabel={
+                  selectedLocation || selectedDate
+                    ? [
+                        selectedLocation && `📍 ${selectedLocation}`,
+                        selectedDate && `📅 ${formatSessionDayDate(selectedDate)}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" • ")
+                    : "Lokasi & tanggal dipilih setelah ini"
+                }
+                onSearch={(criteria) => {
+                  trackEvent("cari_foto_langsung", {
+                    plat: Boolean(criteria.plate_number),
+                    model: Boolean(criteria.bike_model),
+                    warna_motor: Boolean(criteria.bike_color),
+                    warna_jaket: Boolean(criteria.jacket_color),
+                    cakupan:
+                      selectedLocation && selectedDate ? "terpilih" : "belum_pilih",
+                  });
+                  setScanResult(criteria);
+                  setSelectedScanPhoto(null);
+                  setMetadataError(null);
+                  applyMotorSearchScope();
+                }}
+              />
+              {scanResult && <div className="mt-3">{huntingScopePicker}</div>}
+            </div>
+          )}
+
+          {motorSearchMode === "scan" && (isMotorSearchOpen || scanResult) && (
             <div className="mt-4">
               <VehicleScanPanel
                 scanResult={scanResult}
@@ -733,18 +1029,9 @@ export default function HomeClient({
                 }
                 onScanComplete={(result) => {
                   setScanResult(result);
-                  setIsScanOpen(true);
                   setSelectedScanPhoto(null);
                   setMetadataError(null);
-                  if (selectedLocation && selectedDate) {
-                    setScanLocation(selectedLocation);
-                    setScanDate(selectedDate);
-                    setScanScopeMode("scoped");
-                  } else {
-                    setScanLocation(selectedLocation);
-                    setScanDate("");
-                    setScanScopeMode("idle");
-                  }
+                  applyMotorSearchScope();
                 }}
                 onScanEdit={(result) => {
                   // A hand correction keeps the chosen event and date; only the match is redone.
@@ -760,126 +1047,7 @@ export default function HomeClient({
                   setSelectedScanPhoto(null);
                   setMetadataError(null);
                 }}
-                afterResultSlot={
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-bold text-white sm:text-sm">
-                          📅 Langkah 2: Pilih Event &amp; Tanggal untuk
-                          Mencocokkan Foto
-                        </p>
-                        <p className="text-[11px] text-[#AAA1B8]">
-                          Pilih lokasi event dan tanggal hunting agar foto
-                          langsung dicocokkan ke sesi tersebut, atau cari
-                          global ke semua event.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      <label className="text-[11px] font-bold text-[#AAA1B8]">
-                        📍 Pilih Lokasi / Event
-                        <select
-                          value={scanLocation}
-                          onChange={(event) => {
-                            const nextLoc = event.target.value;
-                            setScanLocation(nextLoc);
-                            setScanDate("");
-                            setScanScopeMode("idle");
-                            setSelectedScanPhoto(null);
-                          }}
-                          className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0]"
-                        >
-                          <option value="">-- Pilih Event / Lokasi --</option>
-                          {availableLocations.map((loc) => (
-                            <option key={loc} value={loc}>
-                              {loc}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <label className="text-[11px] font-bold text-[#AAA1B8]">
-                        📅 Pilih Tanggal Hunting
-                        <select
-                          value={scanDate}
-                          disabled={!scanLocation}
-                          onChange={(event) => {
-                            const nextDate = event.target.value;
-                            setSelectedScanPhoto(null);
-                            if (nextDate === "__ALL_DATES__") {
-                              setScanDate("");
-                              setScanScopeMode("scoped");
-                            } else if (nextDate) {
-                              setScanDate(nextDate);
-                              setScanScopeMode("scoped");
-                            } else {
-                              setScanDate("");
-                              setScanScopeMode("idle");
-                            }
-                          }}
-                          className="mt-1.5 w-full rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs text-white outline-none focus:border-[#7B4FE0] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <option value="">
-                            {!scanLocation
-                              ? "Pilih Event terlebih dahulu"
-                              : availableDatesForScanLocation.length === 0
-                                ? "Belum ada tanggal di event ini"
-                                : "-- Pilih Tanggal --"}
-                          </option>
-                          {scanLocation &&
-                            availableDatesForScanLocation.length > 0 && (
-                              <option value="__ALL_DATES__">
-                                Semua Tanggal ({scanLocation})
-                              </option>
-                            )}
-                          {availableDatesForScanLocation.map((date) => {
-                            const pretty = formatSessionDayDate(date);
-                            return (
-                              <option key={date} value={date}>
-                                {pretty ? `${date} (${pretty})` : date}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </label>
-
-                      <div className="flex flex-wrap items-end gap-2">
-                        {scanLocation && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedScanPhoto(null);
-                              setScanScopeMode("scoped");
-                            }}
-                            className="flex-1 rounded-lg bg-[#7B4FE0] px-3 py-2 text-xs font-bold text-white shadow-md shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9]"
-                          >
-                            {scanDate
-                              ? `🔍 Cocokkan (${scanDate})`
-                              : `🔍 Cocokkan Semua Tanggal`}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setScanLocation("");
-                            setScanDate("");
-                            setSelectedScanPhoto(null);
-                            setScanScopeMode("global");
-                          }}
-                          className={`flex-1 rounded-lg border px-3 py-2 text-xs font-bold transition ${
-                            scanScopeMode === "global"
-                              ? "border-[#7B4FE0] bg-[#7B4FE0] text-white"
-                              : "border-[#7B4FE0]/50 bg-[#181520] text-[#D9CBFF] hover:border-[#7B4FE0] hover:text-white"
-                          }`}
-                        >
-                          🌐 Cari Global (Semua Event)
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                }
+                afterResultSlot={huntingScopePicker}
               />
             </div>
           )}
@@ -891,7 +1059,9 @@ export default function HomeClient({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white sm:text-base">
-                  Hasil Scan Foto Motor
+                  {motorSearchMode === "manual"
+                    ? "Hasil Cari Foto Motor"
+                    : "Hasil Scan Foto Motor"}
                 </h2>
                 <p className="text-[11px] text-[#AAA1B8] sm:text-xs">
                   Cakupan:{" "}
@@ -936,11 +1106,8 @@ export default function HomeClient({
                   Belum ditemukan foto yang cocok
                 </p>
                 <p className="mt-1 text-xs text-[#AAA1B8]">
-                  Coba pilih tanggal/event lain atau klik{" "}
-                  <strong className="text-[#D9CBFF]">
-                    Cari Global (Semua Event)
-                  </strong>
-                  .
+                  Coba ganti tanggal hunting, atau kurangi isian (misal
+                  hapus warna jaket) lalu cari lagi.
                 </p>
               </div>
             ) : (
@@ -1023,11 +1190,13 @@ export default function HomeClient({
                   Lihat per fotografer ›
                 </Link>
               </div>
-              {(selectedLocation || selectedDate) && (
+              {((!isLocationPage && (selectedLocation || locationQuery)) ||
+                selectedDate) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedLocation("");
+                    setLocationQuery("");
+                    setSelectedLocation(lockedLocation ?? "");
                     setSelectedDate("");
                   }}
                   className="text-xs font-bold text-[#AAA1B8] hover:text-white"
@@ -1169,10 +1338,12 @@ export default function HomeClient({
           </section>
         )}
 
-        <HomeSeoText locations={popularLocations} />
+        <PhotographerAppCta className="mt-8" />
+
+        {!isLocationPage && <HomeSeoText locations={popularLocations} />}
       </div>
 
-      <BottomNav active="home" />
+      {!isLocationPage && <BottomNav active="home" />}
 
       {downloadAlert && (
         <div className="fixed left-1/2 top-4 z-[60] w-[92%] max-w-md -translate-x-1/2">
@@ -1444,6 +1615,6 @@ export default function HomeClient({
         hasBottomNav={true}
         externalOpenSignal={chatOpenSignal}
       />
-    </main>
+    </Root>
   );
 }

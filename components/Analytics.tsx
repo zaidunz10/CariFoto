@@ -18,6 +18,8 @@ export default function Analytics() {
       const href = link.href;
       if (href.startsWith("https://wa.me/") || href.startsWith("https://api.whatsapp.com/")) {
         trackEvent("chat_whatsapp", { halaman: window.location.pathname });
+      } else if (href.startsWith("https://play.google.com/")) {
+        trackEvent("unduh_app_fotografer", { halaman: window.location.pathname });
       }
     }
 

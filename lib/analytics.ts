@@ -15,7 +15,7 @@ declare global {
  * Sends one custom event to Google Analytics. Safe to call anywhere: does nothing on the
  * server, when analytics is off, or when the tag was blocked (ad blocker).
  * Names used: scan_motor, scan_motor_gagal, scan_motor_ubah, cari_foto, unduh_foto,
- * chat_whatsapp, live_chat_kirim.
+ * chat_whatsapp, live_chat_kirim, unduh_app_fotografer, cari_foto_langsung.
  */
 export function trackEvent(name: string, params: EventParams = {}): void {
   if (typeof window === "undefined" || !GA_MEASUREMENT_ID) return;
