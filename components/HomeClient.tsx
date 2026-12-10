@@ -16,6 +16,7 @@ import LiveChatWidget, {
 import VehicleScanPanel, {
   type ScanMatchedEventSummary,
 } from "@/components/VehicleScanPanel";
+import ViewportPhoto from "@/components/ViewportPhoto";
 import WhatsAppIcon from "@/img/whatsapp.png";
 import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import { downloadPhotoCrossPlatform } from "@/lib/client-download";
@@ -745,6 +746,12 @@ export default function HomeClient({
                     setScanScopeMode("idle");
                   }
                 }}
+                onScanEdit={(result) => {
+                  // A hand correction keeps the chosen event and date; only the match is redone.
+                  setScanResult(result);
+                  setSelectedScanPhoto(null);
+                  setMetadataError(null);
+                }}
                 onClearScan={() => {
                   setScanResult(null);
                   setScanScopeMode("idle");
@@ -953,20 +960,11 @@ export default function HomeClient({
                       className="group cursor-pointer overflow-hidden rounded-xl border border-[#302A3A] bg-[#181520] shadow-md transition-all hover:border-[#7B4FE0]"
                     >
                       <div className="relative aspect-square w-full bg-[#0F172A] p-1">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <ViewportPhoto
                           src={getPhotoImageUrl(item.photo, 800)}
+                          fallbackSrc={`https://drive.google.com/thumbnail?id=${item.photo.id}&sz=w800`}
                           alt={item.photo.name || "Foto"}
-                          referrerPolicy="no-referrer"
                           className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-105"
-                          loading="lazy"
-                          onError={(e) => {
-                            if (e.currentTarget.dataset.fallbackApplied === "1") {
-                              return;
-                            }
-                            e.currentTarget.dataset.fallbackApplied = "1";
-                            e.currentTarget.src = `https://drive.google.com/thumbnail?id=${item.photo.id}&sz=w800`;
-                          }}
                         />
 
                         <div

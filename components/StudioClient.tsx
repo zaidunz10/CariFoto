@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import BottomNav from "@/components/BottomNav";
 import DriveThumb from "@/components/DriveThumb";
 import LiveChatWidget, { type LiveChatOpenSignal } from "@/components/LiveChatWidget";
@@ -17,6 +17,36 @@ interface StudioClientProps {
 
 const numberFormat = new Intl.NumberFormat("id-ID");
 
+/**
+ * Copies text, also inside in-app browsers (Instagram, Facebook, TikTok) where the Clipboard API
+ * is often missing or blocked: falls back to a hidden textarea and execCommand("copy").
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // try the fallback below
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function formatShortDate(value: string | null): string {
   if (!value) return "-";
   const date = new Date(value);
@@ -27,6 +57,7 @@ function formatShortDate(value: string | null): string {
 export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
   const [query, setQuery] = useState("");
   const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const shareMessageTimer = useRef<number | undefined>(undefined);
   const [chatSignal, setChatSignal] = useState<LiveChatOpenSignal | null>(null);
 
   // Chat needs a session to attach messages to; the photographer's app receives them by
@@ -75,16 +106,29 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
       text: `Cari foto kamu dari sesi @${studio.handle} di CariFotoku`,
       url: studioUrl,
     };
-    try {
-      if (typeof navigator.share === "function") {
+    if (typeof navigator.share === "function") {
+      try {
         await navigator.share(shareData);
         return;
+      } catch (error) {
+        // Closing the share sheet is not an error; anything else falls through to copying the link.
+        if (error instanceof DOMException && error.name === "AbortError") return;
       }
-      await navigator.clipboard.writeText(studioUrl);
-      setShareMessage("Link studio disalin");
-    } catch {
-      setShareMessage(studioUrl);
     }
+
+    const copied = await copyText(studioUrl);
+    showShareMessage(
+      copied
+        ? "✅ Link studio disalin, tinggal tempel di WA / IG"
+        : `Salin link ini: ${studioUrl}`,
+      copied ? 3000 : 10000,
+    );
+  }
+
+  function showShareMessage(message: string, durationMs: number) {
+    setShareMessage(message);
+    window.clearTimeout(shareMessageTimer.current);
+    shareMessageTimer.current = window.setTimeout(() => setShareMessage(null), durationMs);
   }
 
   return (
@@ -188,7 +232,7 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
               </button>
             </div>
             {shareMessage && (
-              <p className="mt-2 break-all text-center text-[11px] text-[#B79CFF]">{shareMessage}</p>
+              <p role="status" className="mt-2 select-all break-all text-center text-[11px] text-[#B79CFF]">{shareMessage}</p>
             )}
           </div>
         </section>

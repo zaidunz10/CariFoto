@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { ScannedVehicleJson } from "@/lib/vehicle-scan";
+import {
+  ALLOWED_VEHICLE_COLORS,
+  type ScannedVehicleJson,
+} from "@/lib/vehicle-scan";
 
 export interface ScanMatchedEventSummary {
   location: string;
@@ -13,6 +16,8 @@ interface VehicleScanPanelProps {
   scanResult: ScannedVehicleJson | null;
   matchedCount: number;
   onScanComplete: (result: ScannedVehicleJson) => void;
+  /** Called when the user corrects a field by hand; defaults to onScanComplete. */
+  onScanEdit?: (result: ScannedVehicleJson) => void;
   onClearScan: () => void;
   scopeBadge?: string;
   isMatchingResults?: boolean;
@@ -64,10 +69,108 @@ async function compressImageForScan(file: File): Promise<Blob> {
   }
 }
 
+const FIELD_BOX =
+  "rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5 transition focus-within:border-[#7B4FE0] hover:border-[#7B4FE0]/60";
+const FIELD_INPUT =
+  "block w-full bg-transparent text-base font-bold text-white outline-none placeholder:font-medium placeholder:text-[#AAA1B8]/70 sm:text-xs";
+
+/** Free-text field (plate, model): changes are applied on Enter or when the field loses focus. */
+function EditableTextField({
+  label,
+  value,
+  placeholder,
+  uppercase = false,
+  onCommit,
+}: {
+  label: string;
+  value: string | null;
+  placeholder: string;
+  uppercase?: boolean;
+  onCommit: (value: string | null) => void;
+}) {
+  // The parent remounts this field (key = value) when the value changes from outside, e.g. a new scan.
+  const [draft, setDraft] = useState(value ?? "");
+
+  function commit() {
+    let cleaned = draft.replace(/\s+/g, " ").trim();
+    if (uppercase) cleaned = cleaned.toUpperCase();
+    setDraft(cleaned);
+    onCommit(cleaned || null);
+  }
+
+  return (
+    <label className={`${FIELD_BOX} cursor-text`}>
+      <span className="flex items-center justify-between text-[10px] text-[#AAA1B8]">
+        {label}
+        <span aria-hidden="true">✏️</span>
+      </span>
+      <input
+        type="text"
+        value={draft}
+        placeholder={placeholder}
+        autoCapitalize={uppercase ? "characters" : "words"}
+        enterKeyHint="done"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            setDraft(value ?? "");
+          }
+        }}
+        className={`${FIELD_INPUT} ${uppercase ? "uppercase" : ""}`}
+      />
+    </label>
+  );
+}
+
+/** Colour field limited to the colours the photo database uses. */
+function ColorSelectField({
+  label,
+  value,
+  emptyLabel,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  emptyLabel: string;
+  onChange: (value: string | null) => void;
+}) {
+  // The AI may return several candidates ("Hitam/Abu-abu"); keep that as an option until the user picks one.
+  const isCustom =
+    Boolean(value) &&
+    !(ALLOWED_VEHICLE_COLORS as readonly string[]).includes(value as string);
+
+  return (
+    <label className={`${FIELD_BOX} cursor-pointer`}>
+      <span className="flex items-center justify-between text-[10px] text-[#AAA1B8]">
+        {label}
+        <span aria-hidden="true">▾</span>
+      </span>
+      <select
+        value={value ?? ""}
+        onChange={(event) => onChange(event.target.value || null)}
+        className={`${FIELD_INPUT} cursor-pointer appearance-none [&>option]:bg-[#181520]`}
+      >
+        <option value="">{emptyLabel}</option>
+        {isCustom && <option value={value as string}>{value}</option>}
+        {ALLOWED_VEHICLE_COLORS.map((color) => (
+          <option key={color} value={color}>
+            {color}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export default function VehicleScanPanel({
   scanResult,
   matchedCount,
   onScanComplete,
+  onScanEdit,
   onClearScan,
   scopeBadge,
   isMatchingResults = false,
@@ -150,6 +253,16 @@ export default function VehicleScanPanel({
       return null;
     });
     onClearScan();
+  }
+
+  function applyEdit(patch: Partial<ScannedVehicleJson>) {
+    if (!scanResult) return;
+    const next = { ...scanResult, ...patch };
+    const unchanged = (Object.keys(patch) as Array<keyof ScannedVehicleJson>).every(
+      (key) => next[key] === scanResult[key],
+    );
+    if (unchanged) return;
+    (onScanEdit ?? onScanComplete)(next);
   }
 
   const hasAnyDetectedField = Boolean(
@@ -267,39 +380,38 @@ export default function VehicleScanPanel({
             </div>
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
-                <span className="block text-[10px] text-[#AAA1B8]">
-                  Plat Nomor
-                </span>
-                <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.plate_number || "Belum terdeteksi"}
-                </span>
-              </div>
-              <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
-                <span className="block text-[10px] text-[#AAA1B8]">
-                  Model Motor
-                </span>
-                <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.bike_model || "Belum terdeteksi"}
-                </span>
-              </div>
-              <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
-                <span className="block text-[10px] text-[#AAA1B8]">
-                  Warna Motor
-                </span>
-                <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.bike_color || "Belum terdeteksi"}
-                </span>
-              </div>
-              <div className="rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5">
-                <span className="block text-[10px] text-[#AAA1B8]">
-                  Warna Jaket
-                </span>
-                <span className="block break-words text-xs font-bold text-white">
-                  {scanResult.jacket_color || "Tidak terlihat"}
-                </span>
-              </div>
+              <EditableTextField
+                key={`plate-${scanResult.plate_number ?? ""}`}
+                label="Plat Nomor"
+                value={scanResult.plate_number}
+                placeholder="Belum terdeteksi"
+                uppercase
+                onCommit={(value) => applyEdit({ plate_number: value })}
+              />
+              <EditableTextField
+                key={`model-${scanResult.bike_model ?? ""}`}
+                label="Model Motor"
+                value={scanResult.bike_model}
+                placeholder="Belum terdeteksi"
+                onCommit={(value) => applyEdit({ bike_model: value })}
+              />
+              <ColorSelectField
+                label="Warna Motor"
+                value={scanResult.bike_color}
+                emptyLabel="Belum terdeteksi"
+                onChange={(value) => applyEdit({ bike_color: value })}
+              />
+              <ColorSelectField
+                label="Warna Jaket"
+                value={scanResult.jacket_color}
+                emptyLabel="Tidak terlihat"
+                onChange={(value) => applyEdit({ jacket_color: value })}
+              />
             </div>
+            <p className="text-[10px] text-[#AAA1B8]">
+              ✏️ Hasil AI kurang tepat? Ketuk kolom di atas untuk mengubahnya,
+              hasil foto langsung dicocokkan ulang.
+            </p>
 
             {matchedEvents && matchedEvents.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">

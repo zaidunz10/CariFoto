@@ -12,6 +12,7 @@ import LiveChatWidget, {
   type LiveChatOpenSignal,
 } from "@/components/LiveChatWidget";
 import VehicleScanPanel from "@/components/VehicleScanPanel";
+import ViewportPhoto from "@/components/ViewportPhoto";
 import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import {
   detectInAppBrowser,
@@ -1323,18 +1324,11 @@ export default function SessionDetailClient({
                 }`}
               >
                 <div className="relative aspect-square w-full bg-[#0F172A] p-1">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <ViewportPhoto
                     src={getPhotoImageUrl(photo, 800)}
+                    fallbackSrc={`https://drive.google.com/thumbnail?id=${photo.id}&sz=w800`}
                     alt={photo.name || "Foto"}
-                    referrerPolicy="no-referrer"
                     className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-105"
-                    loading="lazy"
-                    onError={(e) => {
-                      if (e.currentTarget.dataset.fallbackApplied === "1") return;
-                      e.currentTarget.dataset.fallbackApplied = "1";
-                      e.currentTarget.src = `https://drive.google.com/thumbnail?id=${photo.id}&sz=w800`;
-                    }}
                   />
                 </div>
 
