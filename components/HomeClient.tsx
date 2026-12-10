@@ -631,6 +631,10 @@ export default function HomeClient({
   // Scan and manual search look in the chosen location and/or date (every photographer's
   // sessions there), or everywhere when nothing is chosen.
   function applyMotorSearchScope() {
+    // A location and date already picked in "Lokasi & Tanggal Hunting" stay: searching again
+    // with other motor details must not jump back to the filters at the top of the page.
+    if (scanScopeMode === "scoped" && scanLocation && scanDate) return;
+
     setScanLocation(selectedLocation);
     if (selectedLocation && selectedDate) {
       setScanDate(selectedDate);
