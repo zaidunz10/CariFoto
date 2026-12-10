@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { LocationSummary } from "@/lib/locations";
+import { CONTACT_EMAIL, INSTAGRAM_URL } from "@/lib/site";
 
 // Short visible text for search engines and new visitors. Google ranks on what is
 // on the page, not on the meta keywords tag, so the main search terms live here.
@@ -12,6 +13,37 @@ const FALLBACK_LOCATIONS = [
   "Ciater Subang",
   "Kuningan",
 ];
+
+// Shown on the page and repeated as FAQPage structured data, so search engines and
+// AI assistants can quote the answers. Keep both in step by editing only this list.
+const FAQ = [
+  {
+    q: "Bagaimana cara mencari foto motor saya?",
+    a: "Pilih lokasi atau sesi hunting tempat kamu difoto, lalu cari lewat plat nomor, model motor, warna motor, atau warna jaket. Foto yang cocok langsung ditampilkan.",
+  },
+  {
+    q: "Apa itu Scan Motor AI?",
+    a: "Unggah satu foto motor kamu, lalu AI membaca plat nomor, model motor, warna motor, dan warna jaket. Foto yang paling cocok diurutkan paling atas. Kalau hasil AI kurang tepat, kolomnya bisa kamu ubah sendiri.",
+  },
+  {
+    q: "Foto dari lokasi mana saja yang ada di CariFotoku?",
+    a: `Foto sunmori dan satmori dari ${FALLBACK_LOCATIONS.join(", ")}, dan lokasi lain yang diunggah fotografer. Daftar lengkapnya ada di halaman Lokasi.`,
+  },
+  {
+    q: "Bagaimana cara mendapatkan foto HD?",
+    a: "Buka sesi tempat kamu difoto, pilih fotonya, lalu unduh versi HD atau chat langsung fotografernya dari halaman sesi.",
+  },
+];
+
+const FAQ_STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: FAQ.map(({ q, a }) => ({
+    "@type": "Question",
+    name: q,
+    acceptedAnswer: { "@type": "Answer", text: a },
+  })),
+};
 
 export default function HomeSeoText({
   locations = [],
@@ -73,6 +105,53 @@ export default function HomeSeoText({
         Cari foto Ciwidey, foto sunmori Lembang, foto satmori Cijapati, dan foto
         hunting motor lainnya, semuanya di satu tempat: carifotoku.com.
       </p>
+
+      <h2
+        id="pertanyaan-umum"
+        className="mt-6 text-sm font-bold text-[#D9CBFF] sm:text-base"
+      >
+        Pertanyaan umum
+      </h2>
+      <div className="mt-2 space-y-2">
+        {FAQ.map(({ q, a }) => (
+          <details
+            key={q}
+            className="rounded-xl border border-[#302A3A] bg-[#181520] px-4 py-3"
+          >
+            <summary className="cursor-pointer font-bold text-[#D9CBFF]">
+              {q}
+            </summary>
+            <p className="mt-2">{a}</p>
+          </details>
+        ))}
+      </div>
+
+      <p className="mt-6">
+        Info sesi terbaru dan foto pilihan ada di Instagram{" "}
+        <a
+          href={INSTAGRAM_URL}
+          target="_blank"
+          rel="noopener noreferrer me"
+          className="font-bold text-[#B79CFF] hover:text-white"
+        >
+          @carifoto.official
+        </a>
+        . Ada pertanyaan atau kendala? Email kami di{" "}
+        <a
+          href={`mailto:${CONTACT_EMAIL}`}
+          className="font-bold text-[#B79CFF] hover:text-white"
+        >
+          {CONTACT_EMAIL}
+        </a>
+        .
+      </p>
+
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(FAQ_STRUCTURED_DATA).replace(/</g, "\\u003c"),
+        }}
+      />
     </section>
   );
 }

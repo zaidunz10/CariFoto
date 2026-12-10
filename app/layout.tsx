@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
-import { SITE_URL } from '@/lib/site'
+import { CONTACT_EMAIL, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 
 const SITE_TITLE =
@@ -27,6 +27,45 @@ const STRUCTURED_DATA = {
       name: 'CariFotoku',
       url: `${SITE_URL}/`,
       logo: `${SITE_URL}/icon.png`,
+      description:
+        'Tempat rider mencari foto motoran dari sesi sunmori dan satmori yang diunggah fotografer jalanan.',
+      sameAs: SOCIAL_PROFILES,
+      email: CONTACT_EMAIL,
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: 'Bandung',
+        addressRegion: 'Jawa Barat',
+        addressCountry: 'ID',
+      },
+      contactPoint: {
+        '@type': 'ContactPoint',
+        contactType: 'customer support',
+        email: CONTACT_EMAIL,
+        availableLanguage: ['id'],
+      },
+    },
+    {
+      '@type': 'Service',
+      '@id': `${SITE_URL}/#service`,
+      name: 'Cari foto motoran sunmori & satmori',
+      serviceType: 'Pencarian foto motor dari sesi hunting fotografer',
+      description:
+        'Cari foto motor kamu lewat plat nomor, model motor, warna motor, warna jaket, atau scan foto motor dengan AI, lalu unduh foto HD atau chat fotografernya.',
+      provider: { '@id': `${SITE_URL}/#organization` },
+      url: `${SITE_URL}/`,
+      areaServed: [
+        'Ciwidey',
+        'Lembang',
+        'Cijapati',
+        'Soroja',
+        'Ciater Subang',
+        'Kuningan',
+        'Jawa Barat',
+      ].map((name) => ({ '@type': 'Place', name })),
+      availableChannel: {
+        '@type': 'ServiceChannel',
+        serviceUrl: `${SITE_URL}/`,
+      },
     },
   ],
 }
