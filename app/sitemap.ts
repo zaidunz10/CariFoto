@@ -57,5 +57,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     })),
   ];
 
-  return [...staticEntries, ...locationEntries, ...photographerEntries, ...sessionEntries];
+  const infoEntries: MetadataRoute.Sitemap = ["/tentang", "/kontak", "/syarat-ketentuan"].map(
+    (path) => ({ url: `${BASE_URL}${path}`, changeFrequency: "monthly", priority: 0.3 }),
+  );
+
+  return [...staticEntries, ...infoEntries, ...locationEntries, ...photographerEntries, ...sessionEntries];
 }
