@@ -36,6 +36,10 @@ const FAQ = [
     a: `Foto sunmori dan satmori dari ${FALLBACK_LOCATIONS.join(", ")}, dan lokasi lain yang diunggah fotografer. Daftar lengkapnya ada di halaman Lokasi.`,
   },
   {
+    q: "Saya fotografer, bagaimana cara upload foto ke CariFotoku?",
+    a: "Download aplikasi CariFoto di Google Play Store, buat sesi sesuai lokasi dan tanggal hunting, lalu upload fotonya. Rider bisa langsung mencari dan menghubungi kamu dari halaman sesi.",
+  },
+  {
     q: "Bagaimana cara mendapatkan foto HD?",
     a: "Buka sesi tempat kamu difoto, pilih fotonya, lalu unduh versi HD atau chat langsung fotografernya dari halaman sesi.",
   },

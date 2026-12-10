@@ -7,6 +7,7 @@ import {
   CONTACT_PHONE_DISPLAY,
   SITE_URL,
   INSTAGRAM_URL,
+  PLAY_STORE_URL,
 } from "@/lib/site";
 import { getLocationList } from "@/lib/location-data";
 import { getPhotographerList } from "@/lib/photographer-data";
@@ -42,7 +43,7 @@ export async function GET() {
     "",
     "Cara kerjanya:",
     "",
-    "- Fotografer mengunggah foto per sesi (lokasi dan tanggal).",
+    `- Fotografer mengunggah foto per sesi (lokasi dan tanggal) lewat [aplikasi Android CariFoto](${PLAY_STORE_URL}).`,
     "- Rider membuka sesinya, lalu mencari fotonya lewat plat nomor, model motor, warna motor, atau warna jaket.",
     "- Scan Motor AI: rider mengunggah satu foto motornya, AI membaca plat, model, dan warna, lalu foto yang paling cocok ditampilkan paling atas. Hasil AI bisa diubah rider.",
     "- Rider mengunduh foto HD atau chat langsung fotografernya dari halaman sesi.",

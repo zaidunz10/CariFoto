@@ -10,5 +10,8 @@ export const CONTACT_EMAIL = "zaidun@carifotoku.com";
 /** International format for tel: links and structured data; display form for people. */
 export const CONTACT_PHONE = "+6289604224173";
 export const CONTACT_PHONE_DISPLAY = "0896-0422-4173";
+// Android app photographers use to upload their sessions.
+export const PLAY_STORE_URL =
+  "https://play.google.com/store/apps/details?id=com.zaidun.photozaidun";
 export const INSTAGRAM_URL = "https://www.instagram.com/carifoto.official/";
 export const SOCIAL_PROFILES = [INSTAGRAM_URL];

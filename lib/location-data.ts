@@ -1,5 +1,12 @@
 import { cacheLife } from "next/cache";
-import { getLocationDetail, listLocations, type LocationDetail, type LocationSummary } from "./locations";
+import {
+  getLocationDetail,
+  listLocations,
+  locationSlug,
+  type LocationDetail,
+  type LocationSummary,
+} from "./locations";
+import type { Session } from "./types";
 import { fetchPublicSessionsServer } from "./supabase-server";
 
 async function getSessionsForLocations() {
@@ -16,4 +23,16 @@ export async function getLocationList(): Promise<LocationSummary[]> {
 
 export async function getLocation(slug: string): Promise<LocationDetail | null> {
   return getLocationDetail(await getSessionsForLocations(), slug);
+}
+
+/**
+ * Full session rows of one location, for the search on its page. Spellings of the same
+ * place ("Ciwidey", "ciwidey ") all get the page's display name, so the search treats them
+ * as one location.
+ */
+export async function getLocationSessions(slug: string, displayName: string): Promise<Session[]> {
+  const sessions = await getSessionsForLocations();
+  return sessions
+    .filter((s) => locationSlug(s.location) === slug)
+    .map((s) => ({ ...s, location: displayName }));
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PhotographerAppCta from "@/components/PhotographerAppCta";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import BottomNav from "@/components/BottomNav";
@@ -62,6 +63,7 @@ export default function PhotographersPage() {
         <p className="mt-1 text-xs text-[#AAA1B8] sm:text-sm">
           Buka studio fotografer untuk melihat semua sesinya.
         </p>
+        <PhotographerAppCta className="mt-4" />
         <Suspense
           fallback={
             <p className="mt-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
