@@ -24,9 +24,9 @@ function HomeLoadingFallback() {
             <p className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
               CariFoto
             </p>
-            <h1 className="text-xs font-normal text-[#AAA1B8] sm:text-sm">
+            <p className="text-xs font-normal text-[#AAA1B8] sm:text-sm">
               Cari foto motoran sunmori &amp; satmori kamu
-            </h1>
+            </p>
           </div>
         </header>
 

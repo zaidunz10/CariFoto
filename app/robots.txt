@@ -1,0 +1,10 @@
+User-Agent: *
+# Content Signals (https://contentsignals.org): may appear in search and AI answers,
+# may not be used to train AI models. The photos belong to the riders and photographers.
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /pindah
+
+Sitemap: https://carifotoku.com/sitemap.xml
