@@ -11,6 +11,8 @@ export interface Session {
   drive_folder_id?: string | null;
   total_photos?: number | null;
   created_at?: string | null;
+  /** Diisi saat fotografer menghapus sesi; sesi seperti ini tidak ditampilkan. */
+  deleted_at?: string | null;
 }
 
 export interface PhotoMetadata {
