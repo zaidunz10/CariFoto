@@ -106,6 +106,18 @@ function ChatReadStatusTicks({
 const SCROLLBAR_CLASS =
   "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 hover:[&::-webkit-scrollbar-thumb]:bg-white/25";
 
+/**
+ * Minta server mengirim notifikasi ke HP fotografer (Edge Function chat-push).
+ * Tidak ditunggu dan tidak pernah membuat kirim pesan gagal; server membaca ulang
+ * pesannya sendiri dan mencegah notifikasi dobel.
+ */
+function notifyPhotographer(messageId: number) {
+  if (!supabase || !Number.isFinite(messageId) || messageId <= 0) return;
+  supabase.functions
+    .invoke("chat-push", { body: { messageId } })
+    .catch(() => undefined);
+}
+
 function getInitials(label: string): string {
   const cleaned = label.replace(/^@/, "").trim();
   if (!cleaned) return "FT";
@@ -391,6 +403,7 @@ export default function LiveChatWidget({
     client
       .from("sessions")
       .select("*")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(200)
       .then(({ data, error }) => {
@@ -949,6 +962,7 @@ export default function LiveChatWidget({
         setAllMessages((prev) =>
           mergeRealtimeChatMessage(prev, data as ChatMessage),
         );
+        notifyPhotographer(Number((data as ChatMessage).id));
       }
     } catch (err) {
       console.error("Gagal mengirim pesan Live Chat:", err);

@@ -30,6 +30,7 @@ export async function fetchSessionsServer(): Promise<{
     const { data, error } = await client
       .from("sessions")
       .select("*")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -67,6 +68,7 @@ export async function fetchSessionByIdServer(id: number): Promise<{
       .from("sessions")
       .select("*")
       .eq("id", id)
+      .is("deleted_at", null)
       .maybeSingle();
 
     if (error) {
@@ -95,6 +97,7 @@ export async function fetchSessionSitemapEntries(): Promise<
     const { data, error } = await client
       .from("sessions")
       .select("id,created_at")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(1000);
 
@@ -123,6 +126,7 @@ export async function fetchPublicSessionsServer(): Promise<{
     const { data, error } = await client
       .from("sessions")
       .select(PUBLIC_SESSION_COLUMNS)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(5000);
 
