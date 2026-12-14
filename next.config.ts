@@ -18,11 +18,28 @@ const siteHost = (() => {
 })();
 const isDomainMoveActive = Boolean(siteHost) && siteHost !== LEGACY_SITE_HOST;
 
+// The site answers on both www.carifotoku.com and carifotoku.com; Google counted
+// every page twice. Send the www host to the main one with a permanent redirect.
+// Falls back to the production domain because the host may not set the env var.
+const CANONICAL_URL = SITE_URL || "https://carifotoku.com";
+const canonicalHost = new URL(CANONICAL_URL).host;
+const wwwRedirects = canonicalHost.startsWith("www.")
+  ? []
+  : [
+      {
+        source: "/:path*",
+        has: [{ type: "host" as const, value: `www.${canonicalHost}` }],
+        destination: `${CANONICAL_URL}/:path*`,
+        permanent: true,
+      },
+    ];
+
 const nextConfig: NextConfig = {
   async redirects() {
-    if (!isDomainMoveActive) return [];
+    if (!isDomainMoveActive) return wwwRedirects;
     const onLegacyHost = [{ type: "host" as const, value: LEGACY_SITE_HOST }];
     return [
+      ...wwwRedirects,
       // API calls and crawler files go straight to the new domain.
       {
         source: "/api/:path*",
