@@ -1,5 +1,7 @@
 "use client";
 
+import AdBanner from "@/components/AdBanner";
+import { ADSENSE_CLIENT, ADSENSE_SLOT_SESSION_PAGE } from "@/lib/adsense";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackEvent } from "@/lib/analytics";
 import Link from "next/link";
@@ -1249,6 +1251,15 @@ export default function SessionDetailClient({
             ))}
           </div>
         </section>
+      )}
+
+      {/* Banner iklan di bawah daftar folder jam; tersembunyi selama belum ada iklan */}
+      {driveFolders.length > 0 && (
+        <AdBanner
+          client={ADSENSE_CLIENT}
+          slot={ADSENSE_SLOT_SESSION_PAGE}
+          className="mb-6"
+        />
       )}
 
       {/* Grid Foto / Status Loading / Error */}
