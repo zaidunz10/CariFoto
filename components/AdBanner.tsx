@@ -40,7 +40,7 @@ export default function AdBanner({ client, slot, className = "" }: AdBannerProps
   if (!client || !slot) return null;
 
   return (
-    <aside aria-label="Iklan" className={`w-full ${className}`}>
+    <aside aria-label="Iklan" className={`ad-banner w-full ${className}`}>
       <Script
         id="adsbygoogle-js"
         src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${client}`}

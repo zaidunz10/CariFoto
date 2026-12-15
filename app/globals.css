@@ -124,3 +124,9 @@ body {
     animation: none !important;
   }
 }
+
+/* AdSense banner: hidden while Google has no ad for it (site under review, no demand).
+   AdSense sets data-ad-status="unfilled" on the <ins>; it shows again once filled. */
+.ad-banner:has(ins.adsbygoogle[data-ad-status="unfilled"]) {
+  display: none;
+}
