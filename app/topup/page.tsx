@@ -251,16 +251,9 @@ export default function TopUpPage() {
                   <b className="text-[#4ADE80]">{photos(account.credits ?? 0)}</b>
                 </div>
               )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={switchAccount} className={GHOST}>
-                  Bukan akun ini? Ganti Gmail
-                </button>
-                {account?.isAdmin && (
-                  <Link href="/topup/admin" className={GHOST}>
-                    Admin: cek pembayaran
-                  </Link>
-                )}
-              </div>
+              <button type="button" onClick={switchAccount} className={`${GHOST} mt-3`}>
+                Bukan akun ini? Ganti Gmail
+              </button>
             </div>
 
             {loadError && (

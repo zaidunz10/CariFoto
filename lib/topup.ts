@@ -35,7 +35,6 @@ export interface TopUpAccount {
   mode?: "midtrans" | "manual" | "sandbox" | "off";
   /** Server mengizinkan akun ini membuat tagihan. */
   canOrder?: boolean;
-  isAdmin?: boolean;
   /** Pesanan QRIS pribadi yang masih menunggu dicek admin. */
   pendingManual?: TopUpOrder | null;
 }
@@ -50,17 +49,6 @@ export interface TopUpOrder {
   sandbox: boolean;
   /** QRIS pribadi: kredit masuk setelah admin mengecek pembayaran. */
   manual?: boolean;
-}
-
-export interface ManualOrderRow {
-  order_id: string;
-  email: string;
-  credits: number;
-  gross_amount: number;
-  status: string;
-  created_at: string;
-  expires_at: string | null;
-  paid_at: string | null;
 }
 
 export interface TopUpStatus {
@@ -134,12 +122,6 @@ export const createPackageOrder = (packageId: string) => call<TopUpOrder>({ acti
 export const createCustomOrder = (by: CustomBy, value: number) =>
   call<TopUpOrder>({ action: "create", custom: { by, value } });
 export const fetchOrderStatus = (orderId: string) => call<TopUpStatus>({ action: "status", orderId });
-
-// ---- Admin (QRIS pribadi) ----
-export const adminListOrders = () => call<{ orders: ManualOrderRow[] }>({ action: "admin_list" });
-export const adminConfirmOrder = (orderId: string) =>
-  call<{ ok: boolean; alreadyPaid: boolean; balance: number | null }>({ action: "admin_confirm", orderId });
-export const adminRejectOrder = (orderId: string) => call<{ ok: boolean }>({ action: "admin_reject", orderId });
 
 /** Gambar QR (data URL PNG) dari teks QRIS. */
 export async function qrDataUrl(text: string): Promise<string> {
