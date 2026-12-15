@@ -7,7 +7,7 @@ import {
   type LocationSummary,
 } from "./locations";
 import type { Session } from "./types";
-import { fetchPublicSessionsServer } from "./supabase-server";
+import { fetchPublicSessionsServer, toBrowserSession } from "./supabase-server";
 
 async function getSessionsForLocations() {
   "use cache";
@@ -34,5 +34,6 @@ export async function getLocationSessions(slug: string, displayName: string): Pr
   const sessions = await getSessionsForLocations();
   return sessions
     .filter((s) => locationSlug(s.location) === slug)
-    .map((s) => ({ ...s, location: displayName }));
+    // These rows go to the browser (HomeClient), so the owner's account is removed.
+    .map((s) => ({ ...toBrowserSession(s), location: displayName }));
 }

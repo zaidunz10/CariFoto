@@ -34,6 +34,7 @@ import {
   downloadDirectImageUrlCrossPlatform,
   downloadPhotoCrossPlatform,
 } from "@/lib/client-download";
+import { BROWSER_SESSION_COLUMNS } from "@/lib/session-columns";
 import { supabase } from "@/lib/supabase";
 import type { ChatMessage, Session } from "@/lib/types";
 import { formatSessionDayDate } from "@/lib/whatsapp";
@@ -254,11 +255,7 @@ export default function LiveChatWidget({
         location: `Sesi #${targetId}`,
       } as Session;
     }
-    return (
-      allSessions.find((s) => Boolean(s.photographer_id)) ||
-      allSessions[0] ||
-      null
-    );
+    return allSessions[0] || null;
   }, [allSessions, activeSessionId, selectedSessionId]);
 
   const activeViewedSessionId =
@@ -365,7 +362,7 @@ export default function LiveChatWidget({
     let isCancelled = false;
     client
       .from("sessions")
-      .select("*")
+      .select(BROWSER_SESSION_COLUMNS)
       .in("id", missingIds)
       .then(({ data, error }) => {
         if (isCancelled || error || !data) return;
@@ -402,7 +399,7 @@ export default function LiveChatWidget({
 
     client
       .from("sessions")
-      .select("*")
+      .select(BROWSER_SESSION_COLUMNS)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(200)
@@ -921,12 +918,10 @@ export default function LiveChatWidget({
         sender_type: "RIDER",
         sender_name: cleanName,
         sender_id: riderId,
-        receiver_id:
-          effectiveSession.photographer_id ||
-          lastPhotographerReply?.sender_id ||
-          // Studio pages do not send the photographer's account to the browser. The app
-          // accepts "PHOTOGRAPHER" for messages on sessions the photographer owns.
-          "PHOTOGRAPHER",
+        // The browser never gets the session owner's account. The database fills in the
+        // real receiver from the session (trigger fill_rider_message_receiver), and the app
+        // also accepts "PHOTOGRAPHER" for messages on sessions the photographer owns.
+        receiver_id: lastPhotographerReply?.sender_id || "PHOTOGRAPHER",
         message_text:
           trimmedText ||
           (uploadedFilename

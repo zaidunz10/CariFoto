@@ -80,6 +80,28 @@ export default function TermsPage() {
         pemakaian fitur (misalnya scan atau unduh foto), tanpa nama, nomor
         telepon, atau plat nomor kamu.
       </p>
+      <p>
+        Untuk membiayai server, CariFotoku dapat menampilkan iklan dari Google
+        AdSense. Google dan mitranya memakai cookie untuk menampilkan iklan
+        berdasarkan kunjungan kamu ke situs ini dan situs lain. Kamu bisa
+        mematikan iklan yang dipersonalisasi di{" "}
+        <a
+          href="https://adssettings.google.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Setelan Iklan Google
+        </a>
+        . Cara Google memakai data ini dijelaskan di{" "}
+        <a
+          href="https://policies.google.com/technologies/partner-sites"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          halaman kebijakan Google
+        </a>
+        .
+      </p>
 
       <h2>6. Untuk fotografer</h2>
       <p>

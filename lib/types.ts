@@ -13,6 +13,8 @@ export interface Session {
   created_at?: string | null;
   /** Diisi saat fotografer menghapus sesi; sesi seperti ini tidak ditampilkan. */
   deleted_at?: string | null;
+  /** Urutan sematan akun prioritas (1, 2, ...), dihitung di server; 0 atau kosong = tidak disematkan. */
+  pin_rank?: number;
 }
 
 export interface PhotoMetadata {

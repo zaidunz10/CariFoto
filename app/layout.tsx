@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { ADSENSE_CLIENT } from '@/lib/adsense'
 import './globals.css'
 import { CONTACT_EMAIL, CONTACT_PHONE, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
@@ -83,6 +84,8 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
+  // Lets Google AdSense verify the site; absent until NEXT_PUBLIC_ADSENSE_CLIENT is set.
+  ...(ADSENSE_CLIENT ? { other: { 'google-adsense-account': ADSENSE_CLIENT } } : {}),
   applicationName: 'CariFotoku',
   title: {
     default: SITE_TITLE,

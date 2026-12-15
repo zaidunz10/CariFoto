@@ -1,16 +1,67 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Session } from "./types";
+import { BROWSER_SESSION_COLUMNS } from "./session-columns";
 
+// Accounts whose sessions are pinned on a chosen date, in this order. Matched on the
+// server so these emails and every session's photographer_id stay out of the browser.
+const PINNED_ACCOUNT_EMAILS = ["zdnsyh10@gmail.com", "zindantaqiyanew@gmail.com"];
+
+/** Lowercased email and account id of each pinned account, mapped to its rank (1, 2, ...). */
+async function fetchPinnedAccountRanks(client: SupabaseClient): Promise<Map<string, number>> {
+  const ranks = new Map<string, number>();
+  PINNED_ACCOUNT_EMAILS.forEach((email, index) => ranks.set(email, index + 1));
+  try {
+    const { data } = await client
+      .from("users")
+      .select("id,email")
+      .in("email", PINNED_ACCOUNT_EMAILS);
+    for (const row of (data || []) as Array<{ id?: string | null; email?: string | null }>) {
+      const rank = ranks.get(row.email?.trim().toLowerCase() || "");
+      const id = row.id?.trim().toLowerCase();
+      if (rank && id) ranks.set(id, rank);
+    }
+  } catch {
+    // Without account ids, sessions saved under an email are still pinned.
+  }
+  return ranks;
+}
+
+function rankOf(session: Session, ranks: Map<string, number>): number {
+  return ranks.get(session.photographer_id?.trim().toLowerCase() || "") ?? 0;
+}
+
+/** The session as the browser may see it: no photographer_id. */
+export function toBrowserSession(session: Session): Session {
+  const { photographer_id: _owner, ...rest } = session;
+  void _owner;
+  return rest;
+}
+
+/**
+ * Server-side reads use the service role key: once the public key can no longer read
+ * users or sessions.photographer_id (supabase/migrations/20261218_private_chat_step2.sql in
+ * the app repo), only this key can. Falls back to the public key while it is not set.
+ */
 function getServerSupabaseClient() {
+  return getServiceSupabaseClient() ?? getAnonServerClient();
+}
+
+function getAnonServerClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    return null;
-  }
-
+  if (!supabaseUrl || !supabaseAnonKey) return null;
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: { persistSession: false },
+  });
+}
+
+/** Service role client, or null when SUPABASE_SERVICE_ROLE_KEY is not configured. Server only. */
+export function getServiceSupabaseClient() {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+  if (!supabaseUrl || !serviceKey) return null;
+  return createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 }
 
@@ -27,17 +78,24 @@ export async function fetchSessionsServer(): Promise<{
   }
 
   try {
-    const { data, error } = await client
-      .from("sessions")
-      .select("*")
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false });
+    const [{ data, error }, ranks] = await Promise.all([
+      client
+        .from("sessions")
+        .select(`${BROWSER_SESSION_COLUMNS},photographer_id`)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false }),
+      fetchPinnedAccountRanks(client),
+    ]);
 
     if (error) {
       return { sessions: [], error: error.message };
     }
 
-    return { sessions: (data || []) as Session[], error: null };
+    const sessions = ((data || []) as Session[]).map((session) => ({
+      ...toBrowserSession(session),
+      pin_rank: rankOf(session, ranks),
+    }));
+    return { sessions, error: null };
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Gagal terhubung ke Supabase.";
@@ -66,7 +124,7 @@ export async function fetchSessionByIdServer(id: number): Promise<{
   try {
     const { data, error } = await client
       .from("sessions")
-      .select("*")
+      .select(BROWSER_SESSION_COLUMNS)
       .eq("id", id)
       .is("deleted_at", null)
       .maybeSingle();
@@ -108,8 +166,9 @@ export async function fetchSessionSitemapEntries(): Promise<
   }
 }
 
-// Columns for photographer pages. photographer_id holds an email or account id: it is only
-// used on the server to find the owner's profile photo and must never reach the browser.
+// Columns for photographer and location pages. photographer_id holds an email or account id:
+// it is only used on the server (grouping, profile photo, pinning) and must never reach the
+// browser. Pass rows through toBrowserSession() before handing them to a client component.
 const PUBLIC_SESSION_COLUMNS =
   "id,photographer_id,location,session_date,created_at,instagram_link,whatsapp_number,total_photos,drive_folder_id";
 
@@ -123,15 +182,22 @@ export async function fetchPublicSessionsServer(): Promise<{
   }
 
   try {
-    const { data, error } = await client
-      .from("sessions")
-      .select(PUBLIC_SESSION_COLUMNS)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .limit(5000);
+    const [{ data, error }, ranks] = await Promise.all([
+      client
+        .from("sessions")
+        .select(PUBLIC_SESSION_COLUMNS)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      fetchPinnedAccountRanks(client),
+    ]);
 
     if (error) return { sessions: [], error: error.message };
-    return { sessions: (data || []) as Session[], error: null };
+    const sessions = ((data || []) as Session[]).map((session) => ({
+      ...session,
+      pin_rank: rankOf(session, ranks),
+    }));
+    return { sessions, error: null };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Gagal terhubung ke Supabase.";
     return { sessions: [], error: message };

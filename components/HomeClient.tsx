@@ -1,5 +1,7 @@
 "use client";
 
+import AdBanner from "@/components/AdBanner";
+import { ADSENSE_CLIENT, ADSENSE_SLOT_SESSION_LIST } from "@/lib/adsense";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -24,6 +26,7 @@ import WhatsAppIcon from "@/img/whatsapp.png";
 import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import { downloadPhotoCrossPlatform } from "@/lib/client-download";
 import { getPhotoImageUrl } from "@/lib/drive";
+import { BROWSER_SESSION_COLUMNS } from "@/lib/session-columns";
 import { supabase } from "@/lib/supabase";
 import type { PhotoMetadata, Session } from "@/lib/types";
 import { listLocations, MIN_SESSIONS_FOR_INDEX } from "@/lib/locations";
@@ -130,8 +133,6 @@ export default function HomeClient({
   const [pendingWhatsAppUrl, setPendingWhatsAppUrl] = useState<string | null>(
     null,
   );
-  const [activeUserId, setActiveUserId] = useState<string | null>(null);
-  const [activeUserEmail, setActiveUserEmail] = useState<string | null>(null);
   const [chatOpenSignal, setChatOpenSignal] =
     useState<LiveChatOpenSignal | null>(null);
 
@@ -153,30 +154,6 @@ export default function HomeClient({
     };
   }, []);
 
-  useEffect(() => {
-    if (!supabase) return;
-
-    let isMounted = true;
-
-    supabase.auth.getUser().then(({ data }) => {
-      if (!isMounted) return;
-      setActiveUserId(data.user?.id || null);
-      setActiveUserEmail(data.user?.email?.toLowerCase() || null);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, authSession) => {
-        if (!isMounted) return;
-        setActiveUserId(authSession?.user.id || null);
-        setActiveUserEmail(authSession?.user.email?.toLowerCase() || null);
-      },
-    );
-
-    return () => {
-      isMounted = false;
-      authListener.subscription.unsubscribe();
-    };
-  }, []);
 
   const shouldShowSessions = Boolean(
     isSearchTriggered ||
@@ -198,7 +175,7 @@ export default function HomeClient({
       setLoadError(null);
       const { data, error } = await supabase
         .from("sessions")
-        .select("*")
+        .select(BROWSER_SESSION_COLUMNS)
         .is("deleted_at", null)
         .order("created_at", { ascending: false });
 
@@ -207,7 +184,14 @@ export default function HomeClient({
         return;
       }
 
-      setSessions((data || []) as Session[]);
+      // Pin ranks come from the server render; keep them for sessions already known.
+      setSessions((prev) => {
+        const ranks = new Map(prev.map((s) => [Number(s.id), s.pin_rank ?? 0]));
+        return ((data || []) as Session[]).map((s) => ({
+          ...s,
+          pin_rank: ranks.get(Number(s.id)) ?? 0,
+        }));
+      });
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -292,20 +276,8 @@ export default function HomeClient({
       return matchLoc && matchDate;
     });
 
-    const getPinnedAccountRank = (session: Session) => {
-      const photographerId = session.photographer_id?.trim().toLowerCase();
-
-      const matchesAccount = (email: string) =>
-        photographerId === email ||
-        (activeUserEmail === email &&
-          Boolean(
-            activeUserId && photographerId === activeUserId.toLowerCase(),
-          ));
-
-      if (matchesAccount("zdnsyh10@gmail.com")) return 1;
-      if (matchesAccount("zindantaqiyanew@gmail.com")) return 2;
-      return 0;
-    };
+    // Ranked on the server (lib/supabase-server.ts), which keeps the accounts private.
+    const getPinnedAccountRank = (session: Session) => session.pin_rank ?? 0;
 
     return [...filtered].sort((a, b) => {
       const aIsCiwidey = a.location?.trim().toLowerCase().includes("ciwidey") ?? false;
@@ -333,8 +305,6 @@ export default function HomeClient({
     selectedLocation,
     locationQueryNeedle,
     selectedDate,
-    activeUserId,
-    activeUserEmail,
   ]);
 
   const availableDatesForScanLocation = useMemo(() => {
@@ -1342,6 +1312,12 @@ export default function HomeClient({
             )}
           </section>
         )}
+
+        <AdBanner
+          client={ADSENSE_CLIENT}
+          slot={ADSENSE_SLOT_SESSION_LIST}
+          className="mt-6"
+        />
 
         <PhotographerAppCta className="mt-8" />
 
