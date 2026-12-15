@@ -10,6 +10,7 @@ import {
   type TopUpCatalog,
   type TopUpOrder,
   TopUpError,
+  claimPaid,
   createCustomOrder,
   createPackageOrder,
   fetchAccount,
@@ -148,6 +149,23 @@ export default function TopUpPage() {
       setActionError(errorText(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  // ---- "Saya sudah bayar" (QRIS pribadi): kabari admin lewat notifikasi ----
+  const [claimedOrderId, setClaimedOrderId] = useState<string | null>(null);
+  const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  async function sayPaid(orderId: string) {
+    setClaiming(true);
+    setClaimError(null);
+    try {
+      await claimPaid(orderId);
+      setClaimedOrderId(orderId);
+    } catch (err) {
+      setClaimError(errorText(err));
+    } finally {
+      setClaiming(false);
     }
   }
 
@@ -407,13 +425,28 @@ export default function TopUpPage() {
                         Simpan gambar QR
                       </a>
                     )}
+                    {claimedOrderId === stage.order.orderId ? (
+                      <p className="mt-3 rounded-lg bg-[#16A34A]/15 px-3 py-2 text-sm font-bold text-[#4ADE80]">
+                        ✅ Admin sudah diberi tahu. Kredit masuk setelah pembayaranmu dicek.
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={claiming}
+                        onClick={() => sayPaid(stage.order.orderId)}
+                        className={`${BUTTON} mt-3`}
+                      >
+                        {claiming ? "Memberi tahu admin..." : "✅ Saya sudah bayar"}
+                      </button>
+                    )}
+                    {claimError && <p className="mt-2 text-xs text-[#FCA5A5]">{claimError}</p>}
                     <a
                       href={whatsAppProofLink(stage.order, user.email)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-3 block w-full rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white"
+                      className={`${GHOST} mt-3 inline-block`}
                     >
-                      Sudah bayar? Kirim bukti ke WhatsApp
+                      Kirim bukti ke WhatsApp (kalau perlu)
                     </a>
                   </>
                 ) : (

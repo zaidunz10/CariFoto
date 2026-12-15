@@ -122,6 +122,9 @@ export const createPackageOrder = (packageId: string) => call<TopUpOrder>({ acti
 export const createCustomOrder = (by: CustomBy, value: number) =>
   call<TopUpOrder>({ action: "create", custom: { by, value } });
 export const fetchOrderStatus = (orderId: string) => call<TopUpStatus>({ action: "status", orderId });
+/** "Saya sudah bayar": server mengirim notifikasi ke HP admin. */
+export const claimPaid = (orderId: string) =>
+  call<{ ok: boolean; status: string; notified: number }>({ action: "claim_paid", orderId });
 
 /** Gambar QR (data URL PNG) dari teks QRIS. */
 export async function qrDataUrl(text: string): Promise<string> {
