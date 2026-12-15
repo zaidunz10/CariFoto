@@ -10,7 +10,7 @@ import {
   type TopUpCatalog,
   type TopUpOrder,
   TopUpError,
-  claimPaid,
+  cancelOrder,
   createCustomOrder,
   createPackageOrder,
   fetchAccount,
@@ -24,11 +24,15 @@ import {
 } from "@/lib/topup";
 import { CONTACT_PHONE } from "@/lib/site";
 
-function whatsAppProofLink(order: TopUpOrder, email: string | undefined): string {
+/** Nota pesanan untuk dikirim ke WhatsApp admin. */
+function whatsAppNotaLink(order: TopUpOrder, email: string | undefined): string {
   const text =
-    `Halo admin CariFoto, saya sudah bayar top up kredit.\n` +
-    `Nominal: ${rupiah(order.amount)}\nKredit: ${photos(order.credits)}\n` +
-    `Gmail: ${email ?? "-"}\nKode: ${order.orderId}\n(bukti bayar terlampir)`;
+    `*NOTA TOP UP KREDIT FOTO AI*\n` +
+    `Kode: ${order.orderId}\n` +
+    `Gmail: ${email ?? "-"}\n` +
+    `Kredit: ${photos(order.credits)}\n` +
+    `Nominal: ${rupiah(order.amount)}\n` +
+    `Saya sudah bayar lewat QRIS. (bukti bayar terlampir)`;
   return `https://wa.me/${CONTACT_PHONE.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`;
 }
 
@@ -36,7 +40,7 @@ type Stage =
   | { kind: "choose" }
   | { kind: "paying"; order: TopUpOrder }
   | { kind: "paid"; credits: number; balance: number | null }
-  | { kind: "ended"; message: string };
+  | { kind: "ended"; message: string; order?: TopUpOrder };
 
 const CARD = "w-full rounded-2xl border border-[#302A3A] bg-[#181520] p-5 shadow-xl";
 const BUTTON =
@@ -152,20 +156,18 @@ export default function TopUpPage() {
     }
   }
 
-  // ---- "Saya sudah bayar" (QRIS pribadi): kabari admin lewat notifikasi ----
-  const [claimedOrderId, setClaimedOrderId] = useState<string | null>(null);
-  const [claiming, setClaiming] = useState(false);
-  const [claimError, setClaimError] = useState<string | null>(null);
-  async function sayPaid(orderId: string) {
-    setClaiming(true);
-    setClaimError(null);
+  // ---- QRIS pribadi: nota ke WhatsApp admin, tombol Batalkan ----
+  const [notaSentFor, setNotaSentFor] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  async function cancelPaying(orderId: string) {
+    setCancelling(true);
     try {
-      await claimPaid(orderId);
-      setClaimedOrderId(orderId);
-    } catch (err) {
-      setClaimError(errorText(err));
+      await cancelOrder(orderId);
+    } catch {
+      // tetap kembali ke pilihan paket; pesanan juga batal sendiri setelah 5 menit
     } finally {
-      setClaiming(false);
+      setCancelling(false);
+      setStage({ kind: "choose" });
     }
   }
 
@@ -190,10 +192,35 @@ export default function TopUpPage() {
   // ---- Menunggu pembayaran: Midtrans dicek tiap 4 detik, QRIS pribadi tiap 15 detik ----
   const payingOrderId = stage.kind === "paying" ? stage.order.orderId : null;
   const payingManual = stage.kind === "paying" && Boolean(stage.order.manual);
+  const payingExpiresAt = stage.kind === "paying" ? stage.order.expiresAt : null;
+  const notaSentRef = useRef<string | null>(null);
+  const stageRef = useRef<Stage>(stage);
+  useEffect(() => {
+    notaSentRef.current = notaSentFor;
+    stageRef.current = stage;
+  }, [notaSentFor, stage]);
   const checking = useRef(false);
   useEffect(() => {
     if (!payingOrderId) return;
-    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const deadline = payingExpiresAt ? new Date(payingExpiresAt).getTime() : 0;
+    // Waktu habis (QRIS pribadi): pesanan batal otomatis
+    const endManual = (order: TopUpOrder | undefined) =>
+      setStage({
+        kind: "ended",
+        order,
+        message:
+          notaSentRef.current === payingOrderId
+            ? "Waktu bayar habis. Nota sudah kamu kirim: kredit masuk setelah admin mengecek pembayaranmu."
+            : "Waktu habis, pesanan dibatalkan otomatis. Kalau kamu sudah terlanjur bayar, kirim nota ke WhatsApp admin.",
+      });
+    const clock = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      const st = stageRef.current;
+      if (payingManual && deadline && t >= deadline && st.kind === "paying" && st.order.orderId === payingOrderId) {
+        endManual(st.order);
+      }
+    }, 1000);
     const tick = setInterval(async () => {
       if (checking.current) return;
       checking.current = true;
@@ -203,12 +230,14 @@ export default function TopUpPage() {
           setStage({ kind: "paid", credits: s.credits, balance: s.balance });
           setAccount((a) => (a && s.balance !== null ? { ...a, credits: s.balance } : a));
         } else if (s.status === "expired") {
-          setStage({
-            kind: "ended",
-            message: payingManual
-              ? "Pesanan sudah lewat 24 jam. Kalau kamu sudah bayar, kirim bukti bayar ke admin lewat WhatsApp."
-              : "Kode QR sudah kedaluwarsa. Silakan buat lagi.",
-          });
+          const st = stageRef.current;
+          if (payingManual) {
+            if (st.kind === "paying" && st.order.orderId === payingOrderId) endManual(st.order);
+          } else {
+            setStage({ kind: "ended", message: "Kode QR sudah kedaluwarsa. Silakan buat lagi." });
+          }
+        } else if (s.status === "cancelled") {
+          setStage({ kind: "ended", message: "Pesanan dibatalkan." });
         } else if (s.status === "failed") {
           setStage({ kind: "ended", message: "Pembayaran gagal atau dibatalkan." });
         }
@@ -222,7 +251,7 @@ export default function TopUpPage() {
       clearInterval(clock);
       clearInterval(tick);
     };
-  }, [payingOrderId, payingManual]);
+  }, [payingOrderId, payingManual, payingExpiresAt]);
 
   const secondsLeft =
     stage.kind === "paying"
@@ -309,8 +338,8 @@ export default function TopUpPage() {
                     )}
                     {account.mode === "manual" && (
                       <p className="mb-3 rounded-lg bg-[#7B4FE0]/15 px-3 py-2 text-xs text-[#D9CBFF]">
-                        Bayar lewat QRIS (nominal terisi otomatis). Kredit masuk setelah admin mengecek
-                        pembayaran, paling lama 24 jam.
+                        Bayar lewat QRIS (nominal terisi otomatis), selesaikan dalam 5 menit, lalu kirim nota ke
+                        WhatsApp admin. Kredit masuk setelah admin mengecek pembayaran.
                       </p>
                     )}
                     <div className="text-sm font-bold">Pilih paket</div>
@@ -412,41 +441,31 @@ export default function TopUpPage() {
                 )}
                 {stage.order.manual ? (
                   <>
-                    <p className="mt-3 rounded-lg bg-[#7B4FE0]/15 px-3 py-2 text-xs text-[#D9CBFF]">
-                      Nominal sudah terisi otomatis. Bayar <b>persis {rupiah(stage.order.amount)}</b>, termasuk 3 angka
-                      terakhirnya, supaya pembayaranmu mudah dicocokkan.
-                    </p>
+                    <div
+                      className={`mt-3 rounded-lg px-3 py-2 text-sm font-bold ${
+                        secondsLeft <= 60 ? "bg-[#DC2626]/15 text-[#FCA5A5]" : "bg-[#7B4FE0]/15 text-[#D9CBFF]"
+                      }`}
+                    >
+                      ⏳ Bayar dalam {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+                      <div className="text-[11px] font-normal">Lewat dari itu pesanan batal otomatis.</div>
+                    </div>
                     <p className="mt-2 text-xs text-[#AAA1B8]">
-                      Kredit masuk setelah admin mengecek pembayaran (paling lama 24 jam). Halaman ini otomatis
-                      berubah begitu kredit masuk, dan bisa kamu tutup.
+                      Nominal sudah terisi otomatis. Setelah bayar, kirim nota ke WhatsApp admin beserta bukti bayarnya.
+                      Kredit masuk setelah admin mengecek pembayaran.
                     </p>
                     {qrSrc && (
                       <a href={qrSrc} download={`qris-${stage.order.amount}.png`} className={`${GHOST} mt-3 inline-block`}>
                         Simpan gambar QR
                       </a>
                     )}
-                    {claimedOrderId === stage.order.orderId ? (
-                      <p className="mt-3 rounded-lg bg-[#16A34A]/15 px-3 py-2 text-sm font-bold text-[#4ADE80]">
-                        ✅ Admin sudah diberi tahu. Kredit masuk setelah pembayaranmu dicek.
-                      </p>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={claiming}
-                        onClick={() => sayPaid(stage.order.orderId)}
-                        className={`${BUTTON} mt-3`}
-                      >
-                        {claiming ? "Memberi tahu admin..." : "✅ Saya sudah bayar"}
-                      </button>
-                    )}
-                    {claimError && <p className="mt-2 text-xs text-[#FCA5A5]">{claimError}</p>}
                     <a
-                      href={whatsAppProofLink(stage.order, user.email)}
+                      href={whatsAppNotaLink(stage.order, user.email)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={`${GHOST} mt-3 inline-block`}
+                      onClick={() => setNotaSentFor(stage.order.orderId)}
+                      className="mt-3 block w-full rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white"
                     >
-                      Kirim bukti ke WhatsApp (kalau perlu)
+                      {notaSentFor === stage.order.orderId ? "✅ Nota terkirim · kirim lagi" : "Sudah bayar? Kirim nota ke WhatsApp"}
                     </a>
                   </>
                 ) : (
@@ -460,9 +479,20 @@ export default function TopUpPage() {
                     </p>
                   </>
                 )}
-                <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${GHOST} mt-4`}>
-                  {stage.order.manual ? "Buat pesanan lain" : "Batal / pilih ulang"}
-                </button>
+                {stage.order.manual ? (
+                  <button
+                    type="button"
+                    disabled={cancelling}
+                    onClick={() => cancelPaying(stage.order.orderId)}
+                    className={`${GHOST} mt-4 disabled:opacity-50`}
+                  >
+                    {cancelling ? "Membatalkan..." : "Batalkan pesanan"}
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${GHOST} mt-4`}>
+                    Batal / pilih ulang
+                  </button>
+                )}
               </div>
             )}
 
@@ -486,6 +516,16 @@ export default function TopUpPage() {
             {stage.kind === "ended" && (
               <div className={`${CARD} text-center`}>
                 <p className="text-sm text-[#FCD34D]">{stage.message}</p>
+                {stage.order && (
+                  <a
+                    href={whatsAppNotaLink(stage.order, user?.email)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`${GHOST} mt-3 inline-block`}
+                  >
+                    Kirim nota ke WhatsApp
+                  </a>
+                )}
                 <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${BUTTON} mt-4`}>
                   Pilih lagi
                 </button>

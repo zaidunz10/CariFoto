@@ -53,7 +53,7 @@ export interface TopUpOrder {
 
 export interface TopUpStatus {
   orderId: string;
-  status: "creating" | "pending" | "paid" | "expired" | "failed";
+  status: "creating" | "pending" | "paid" | "expired" | "failed" | "cancelled";
   credits: number;
   balance: number | null;
 }
@@ -122,9 +122,8 @@ export const createPackageOrder = (packageId: string) => call<TopUpOrder>({ acti
 export const createCustomOrder = (by: CustomBy, value: number) =>
   call<TopUpOrder>({ action: "create", custom: { by, value } });
 export const fetchOrderStatus = (orderId: string) => call<TopUpStatus>({ action: "status", orderId });
-/** "Saya sudah bayar": server mengirim notifikasi ke HP admin. */
-export const claimPaid = (orderId: string) =>
-  call<{ ok: boolean; status: string; notified: number }>({ action: "claim_paid", orderId });
+/** Batalkan pesanan QRIS pribadi yang belum dibayar. */
+export const cancelOrder = (orderId: string) => call<{ ok: boolean; status: string }>({ action: "cancel", orderId });
 
 /** Gambar QR (data URL PNG) dari teks QRIS. */
 export async function qrDataUrl(text: string): Promise<string> {
