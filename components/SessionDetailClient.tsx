@@ -761,7 +761,7 @@ export default function SessionDetailClient({
   const selectedVideos = driveVideos.filter((video) => selectedPhotoIds.includes(video.id));
 
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-3 py-3 pb-28 text-white sm:px-6 lg:px-8">
+    <div className="min-h-screen w-full bg-[#100E17] px-3 py-3 pb-28 text-white sm:px-6 lg:px-8">
       {/* Floating Alert Status Download */}
       {downloadAlert && (
         <div className="fixed left-1/2 top-4 z-[60] w-[92%] max-w-md -translate-x-1/2">
@@ -855,7 +855,7 @@ export default function SessionDetailClient({
             )}
           </div>
 
-          <h1 className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden text-center text-xs font-bold text-[#AAA1B8] sm:text-sm">
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden text-center text-xs font-bold text-[#AAA1B8] sm:text-sm">
             <span className="shrink-0 text-[#7B4FE0]" aria-hidden="true">📁</span>
             <span className="shrink-0">
               Sesi<span className="sr-only"> foto {session.location}</span>
@@ -868,7 +868,7 @@ export default function SessionDetailClient({
                 / {f.name}
               </span>
             ))}
-          </h1>
+          </div>
 
           {multiSelectMode && (
             <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
@@ -1666,6 +1666,6 @@ export default function SessionDetailClient({
         hasBottomNav={false}
         externalOpenSignal={chatOpenSignal}
       />
-    </main>
+    </div>
   );
 }
