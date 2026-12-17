@@ -5,13 +5,16 @@ import {
   extractDriveFileId,
   extractFolderId,
   filterAndRankPhotos,
+  formatVideoDuration,
   getBikeModelMatchScore,
   getCandidateMatchScore,
   getModelFamilySearchTerms,
   getPermanentDrivePhotoUrl,
   getPhotoImageUrl,
   getPlateMatchScore,
+  isVideoFolderName,
   matchesPlateQuery,
+  orderFoldersVideoFirst,
   parseTimeToMinutes,
   resolveCanonicalSelectValue,
   sanitizeDownloadFilename,
@@ -150,6 +153,51 @@ test("whatsapp helpers normalize Indonesian numbers and build order message", ()
   assert.ok(msg.includes("Ciwidey"));
   assert.ok(msg.includes("07:00"));
   assert.ok(msg.includes("IMG_1473.JPG"));
+});
+
+test("video helpers: folder order, duration, and WA order message with videos", () => {
+  const folders = [
+    { id: "a", name: "07.00 - 08.00" },
+    { id: "v", name: "Video" },
+    { id: "b", name: "08.00 - 09.00" },
+  ];
+  assert.deepEqual(orderFoldersVideoFirst(folders).map((f) => f.id), ["v", "a", "b"]);
+  assert.deepEqual(orderFoldersVideoFirst([{ id: "a", name: "07.00 - 08.00" }]).map((f) => f.id), ["a"]);
+  assert.equal(isVideoFolderName(" video "), true);
+  assert.equal(isVideoFolderName("Video Lama"), false);
+
+  assert.equal(formatVideoDuration("83500"), "1:24");
+  assert.equal(formatVideoDuration(5000), "0:05");
+  assert.equal(formatVideoDuration("3723000"), "1:02:03");
+  assert.equal(formatVideoDuration(undefined), "");
+  assert.equal(formatVideoDuration("abc"), "");
+
+  const base = {
+    sessionLocation: "Ciwidey",
+    sessionDate: "2026-11-22",
+    instagramLink: "@aston.pein",
+    currentSubfolder: "07.00 - 08.00",
+  };
+  const photosOnly = buildWhatsAppMessage({ ...base, photos: [{ id: "1", name: "IMG_1.JPG" }] });
+  assert.equal(
+    photosOnly,
+    buildWhatsAppMessage({ ...base, photos: [{ id: "1", name: "IMG_1.JPG" }], videos: [] }),
+  );
+  assert.ok(photosOnly.includes("pesan/beli foto jepretan di"));
+  assert.ok(!photosOnly.includes("🎬"));
+
+  const videosOnly = buildWhatsAppMessage({ ...base, photos: [], videos: [{ id: "v1", name: "KLIP_1.mp4" }] });
+  assert.ok(videosOnly.includes("pesan/beli video di"));
+  assert.ok(videosOnly.includes("🎬 Daftar Video (1 video):\n1. *KLIP_1.mp4*"));
+  assert.ok(!videosOnly.includes("Daftar Foto"));
+
+  const both = buildWhatsAppMessage({
+    ...base,
+    photos: [{ id: "1", name: "IMG_1.JPG" }],
+    videos: [{ id: "v1", name: "KLIP_1.mp4" }, { id: "v2", name: "KLIP_2.mp4" }],
+  });
+  assert.ok(both.includes("pesan/beli foto & video di"));
+  assert.ok(both.indexOf("📄 Daftar Foto") < both.indexOf("🎬 Daftar Video (2 video)"));
 });
 
 test("slash-separated AI candidates split, populate dropdowns, and rank 100% matches first", () => {

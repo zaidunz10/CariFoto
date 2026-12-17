@@ -690,3 +690,27 @@ export function sanitizeDownloadFilename(name?: string | null): string {
 
   return base || "photo.jpg";
 }
+
+/** Folder "Video" yang dibuat aplikasi di dalam folder sesi (isinya folder jam berisi video). */
+export function isVideoFolderName(name?: string | null): boolean {
+  return (name ?? "").trim().toLowerCase() === "video";
+}
+
+/** Folder "Video" ditaruh paling depan; urutan folder lain tidak berubah. */
+export function orderFoldersVideoFirst<T extends { name: string }>(folders: T[]): T[] {
+  const videoFolders = folders.filter((folder) => isVideoFolderName(folder.name));
+  if (videoFolders.length === 0) return folders;
+  return [...videoFolders, ...folders.filter((folder) => !isVideoFolderName(folder.name))];
+}
+
+/** Durasi video Drive ("83500" milidetik) menjadi "1:23"; kosong jika tidak ada. */
+export function formatVideoDuration(durationMillis?: string | number | null): string {
+  const ms = Number(durationMillis);
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const totalSeconds = Math.round(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${ss}` : `${minutes}:${ss}`;
+}

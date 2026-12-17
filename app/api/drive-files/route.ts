@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     const query = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
     const fields = encodeURIComponent(
-      "nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink)",
+      "nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink,videoMediaMetadata(durationMillis))",
     );
 
     const allFiles: DriveItem[] = [];
@@ -105,10 +105,21 @@ export async function GET(request: NextRequest) {
         }),
       );
 
+    // Video hasil aplikasi (folder "Video/<jam>"): hanya ditonton & dipesan, tidak bisa diunduh lewat situs ini.
+    const videos = allFiles
+      .filter((item) => item.mimeType.startsWith("video/"))
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+
     return NextResponse.json(
       {
         folders,
         photos,
+        videos,
         totalCount: allFiles.length,
       },
       {

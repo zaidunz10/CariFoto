@@ -36,6 +36,10 @@ export interface DriveItem {
   mimeType: string;
   thumbnailLink?: string;
   webViewLink?: string;
+  /** Hanya untuk video: durasi dari Google Drive (milidetik, berupa teks). */
+  videoMediaMetadata?: {
+    durationMillis?: string;
+  };
 }
 
 export interface PhotoFilters {

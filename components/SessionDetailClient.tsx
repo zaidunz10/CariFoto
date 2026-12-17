@@ -16,6 +16,7 @@ import LiveChatWidget, {
 } from "@/components/LiveChatWidget";
 import VehicleScanPanel from "@/components/VehicleScanPanel";
 import ViewportPhoto from "@/components/ViewportPhoto";
+import { SessionVideoGrid, VideoPlayerModal } from "@/components/SessionVideos";
 import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import {
   detectInAppBrowser,
@@ -27,6 +28,8 @@ import {
   filterAndRankPhotos,
   getPhotoImageUrl,
   resolveCanonicalSelectValue,
+  isVideoFolderName,
+  orderFoldersVideoFirst,
   withActiveSelectOption,
 } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
@@ -55,6 +58,7 @@ const EMPTY_FILTERS: PhotoFilters = {
 async function fetchDriveFolderItems(folderId: string): Promise<{
   folders: DriveItem[];
   photos: DriveItem[];
+  videos: DriveItem[];
   error: string | null;
 }> {
   try {
@@ -65,6 +69,7 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
     const json = (await res.json().catch(() => ({}))) as {
       folders?: DriveItem[];
       photos?: DriveItem[];
+      videos?: DriveItem[];
       error?: string;
     };
 
@@ -72,6 +77,7 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
       return {
         folders: [],
         photos: [],
+        videos: [],
         error: json.error || "Gagal membaca folder Google Drive.",
       };
     }
@@ -83,8 +89,10 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
       });
 
     return {
-      folders: (json.folders || []).sort(sortNatural),
+      // Folder "Video" (dibuat aplikasi) selalu paling depan
+      folders: orderFoldersVideoFirst((json.folders || []).sort(sortNatural)),
       photos: (json.photos || []).sort(sortNatural),
+      videos: (json.videos || []).sort(sortNatural),
       error: null,
     };
   } catch (err) {
@@ -92,6 +100,7 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
     return {
       folders: [],
       photos: [],
+      videos: [],
       error: "Terjadi gangguan jaringan saat memuat Google Drive.",
     };
   }
@@ -134,6 +143,8 @@ export default function SessionDetailClient({
 
   const [driveFolders, setDriveFolders] = useState<DriveItem[]>([]);
   const [drivePhotos, setDrivePhotos] = useState<DriveItem[]>([]);
+  const [driveVideos, setDriveVideos] = useState<DriveItem[]>([]);
+  const [selectedVideo, setSelectedVideo] = useState<DriveItem | null>(null);
   const [driveError, setDriveError] = useState<string | null>(() =>
     initialRootFolderId
       ? null
@@ -213,6 +224,7 @@ export default function SessionDetailClient({
     setMultiSelectMode(false);
     setSelectedPhotoIds([]);
     setSelectedPhoto(null);
+    setSelectedVideo(null);
     setScanResult(null);
     setIsScanMode(false);
     setDraftFilters(EMPTY_FILTERS);
@@ -225,6 +237,7 @@ export default function SessionDetailClient({
     if (requestId !== folderRequestIdRef.current) return;
     setDriveFolders(result.folders);
     setDrivePhotos(result.photos);
+    setDriveVideos(result.videos);
     setDriveError(result.error);
     setIsLoading(false);
   }, []);
@@ -238,6 +251,7 @@ export default function SessionDetailClient({
       if (requestId !== folderRequestIdRef.current) return;
       setDriveFolders(result.folders);
       setDrivePhotos(result.photos);
+      setDriveVideos(result.videos);
       setDriveError(result.error);
       setIsLoading(false);
     });
@@ -619,7 +633,7 @@ export default function SessionDetailClient({
     scheduleClearDownloadAlert(4000);
   }
 
-  function openWhatsAppChat(photos: DriveItem[]) {
+  function openWhatsAppChat(photos: DriveItem[], videos: DriveItem[] = []) {
     const whatsappNumber = normalizeWhatsAppNumber(session.whatsapp_number);
 
     if (!whatsappNumber) {
@@ -633,7 +647,7 @@ export default function SessionDetailClient({
       return;
     }
 
-    if (!photos.length) return;
+    if (!photos.length && !videos.length) return;
 
     const currentSubfolder = folderStack[folderStack.length - 1]?.name || "";
     const message = buildWhatsAppMessage({
@@ -646,13 +660,19 @@ export default function SessionDetailClient({
         webViewLink: photo.webViewLink,
         name: photo.name,
       })),
+      videos: videos.map((video) => ({ id: video.id, name: video.name })),
     });
 
     const url = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
     setDialogState({
       open: true,
       title: "Lanjut ke WhatsApp Fotografer?",
-      description: `Akan membuka WhatsApp untuk memesan ${photos.length} foto terpilih.`,
+      description: `Akan membuka WhatsApp untuk memesan ${[
+        photos.length ? `${photos.length} foto` : "",
+        videos.length ? `${videos.length} video` : "",
+      ]
+        .filter(Boolean)
+        .join(" dan ")} terpilih.`,
       confirmLabel: "Buka WhatsApp",
       confirmVariant: "whatsapp",
       pendingUrl: url,
@@ -677,9 +697,9 @@ export default function SessionDetailClient({
   }
 
   function toggleSelectAll() {
-    if (displayedPhotos.length === 0) return;
+    if (displayedPhotos.length === 0 && driveVideos.length === 0) return;
 
-    const allIds = displayedPhotos.map((photo) => photo.id);
+    const allIds = [...displayedPhotos, ...driveVideos].map((item) => item.id);
     const allSelected =
       allIds.length > 0 && allIds.every((id) => selectedPhotoIds.includes(id));
 
@@ -733,9 +753,12 @@ export default function SessionDetailClient({
   }
 
   const hasSearchData = !isLoadingMetadata && photoMetadata.length > 0;
+  const selectableItems = [...displayedPhotos, ...driveVideos];
   const isAllSelected =
-    displayedPhotos.length > 0 &&
-    displayedPhotos.every((photo) => selectedPhotoIds.includes(photo.id));
+    selectableItems.length > 0 &&
+    selectableItems.every((item) => selectedPhotoIds.includes(item.id));
+  const selectedPhotos = displayedPhotos.filter((photo) => selectedPhotoIds.includes(photo.id));
+  const selectedVideos = driveVideos.filter((video) => selectedPhotoIds.includes(video.id));
 
   return (
     <main className="min-h-screen w-full bg-[#100E17] px-3 py-3 pb-28 text-white sm:px-6 lg:px-8">
@@ -853,7 +876,7 @@ export default function SessionDetailClient({
                 {selectedPhotoIds.length} dipilih
               </span>
 
-              {displayedPhotos.length > 0 && (
+              {selectableItems.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleSelectAll}
@@ -867,13 +890,7 @@ export default function SessionDetailClient({
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      openWhatsAppChat(
-                        displayedPhotos.filter((photo) =>
-                          selectedPhotoIds.includes(photo.id),
-                        ),
-                      )
-                    }
+                    onClick={() => openWhatsAppChat(selectedPhotos, selectedVideos)}
                     className="rounded-lg bg-[#25D366] px-2 py-1.5 text-[9px] font-bold text-white shadow-lg shadow-[#25D366]/30 transition hover:bg-[#1ebc5c] sm:text-[10px]"
                     disabled={
                       whatsappSending ||
@@ -883,12 +900,12 @@ export default function SessionDetailClient({
                     {whatsappSending ? "Mengirim..." : "Kirim WA"}
                   </button>
 
+                  {selectedPhotos.length > 0 && (
+                  <>
                   <button
                     type="button"
                     onClick={() => {
-                      const chosen = displayedPhotos.filter((photo) =>
-                        selectedPhotoIds.includes(photo.id),
-                      );
+                      const chosen = selectedPhotos;
                       const signal = buildLiveChatSignalForPhotos(chosen, {
                         sessionId: session.id,
                         sessionLocation: session.location,
@@ -914,6 +931,8 @@ export default function SessionDetailClient({
                       ? `${downloadProgress.current}/${downloadProgress.total}`
                       : "Download"}
                   </button>
+                  </>
+                  )}
                 </>
               )}
 
@@ -1239,7 +1258,9 @@ export default function SessionDetailClient({
                 className="flex min-w-45 cursor-pointer items-center justify-between rounded-xl border border-[#302A3A] bg-[#181520] p-3.5 shadow-md transition-all hover:border-[#7B4FE0]"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="shrink-0 text-xl">📁</span>
+                  <span className="shrink-0 text-xl">
+                    {isVideoFolderName(folder.name) ? "🎬" : "📁"}
+                  </span>
                   <span className="overflow-hidden text-ellipsis whitespace-nowrap text-xs font-bold text-white sm:text-sm">
                     {folder.name}
                   </span>
@@ -1259,6 +1280,17 @@ export default function SessionDetailClient({
           client={ADSENSE_CLIENT}
           slot={ADSENSE_SLOT_SESSION_PAGE}
           className="mb-6"
+        />
+      )}
+
+      {/* Video (folder "Video/<jam>"): tonton & pesan via WA, tanpa unduh */}
+      {!isLoading && !driveError && (
+        <SessionVideoGrid
+          videos={driveVideos}
+          selectedIds={selectedPhotoIds}
+          multiSelectMode={multiSelectMode}
+          onToggleSelect={togglePhotoSelection}
+          onOpen={setSelectedVideo}
         />
       )}
 
@@ -1284,7 +1316,10 @@ export default function SessionDetailClient({
             </button>
           )}
         </div>
-      ) : driveFolders.length === 0 && displayedPhotos.length === 0 && !isFilteringOrScanning ? (
+      ) : driveFolders.length === 0 &&
+        displayedPhotos.length === 0 &&
+        driveVideos.length === 0 &&
+        !isFilteringOrScanning ? (
         <div className="rounded-2xl border border-[#302A3A] bg-[#181520] p-6 py-16 text-center">
           <span className="mb-3 block text-4xl">📂</span>
           <p className="mb-1 text-sm font-bold text-white">
@@ -1294,7 +1329,7 @@ export default function SessionDetailClient({
             Belum ada file foto di folder ini.
           </p>
         </div>
-      ) : isFilteringOrScanning && displayedPhotos.length === 0 ? (
+      ) : isFilteringOrScanning && displayedPhotos.length === 0 && driveVideos.length === 0 ? (
         <div className="rounded-2xl border border-[#302A3A] bg-[#181520] p-6 py-16 text-center">
           <span className="mb-3 block text-4xl">🔎</span>
           <p className="mb-1 text-sm font-bold text-white">
@@ -1378,6 +1413,18 @@ export default function SessionDetailClient({
             );
           })}
         </div>
+      )}
+
+      {selectedVideo && (
+        <VideoPlayerModal
+          video={selectedVideo}
+          canOrder={Boolean(normalizeWhatsAppNumber(session.whatsapp_number))}
+          onClose={() => setSelectedVideo(null)}
+          onOrder={(video) => {
+            setSelectedVideo(null);
+            openWhatsAppChat([], [video]);
+          }}
+        />
       )}
 
       {/* Full Screen Photo Viewer Modal + Detail Kendaraan & Navigasi Prev/Next */}

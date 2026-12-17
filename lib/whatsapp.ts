@@ -49,12 +49,15 @@ export function buildWhatsAppMessage({
   instagramLink,
   currentSubfolder,
   photos,
+  videos = [],
 }: {
   sessionLocation?: string | null;
   sessionDate?: string | null;
   instagramLink?: string | null;
   currentSubfolder?: string;
   photos: Array<{ id: string; webViewLink?: string; name?: string }>;
+  /** Video yang ikut dipesan; ditulis di bawah daftar foto. */
+  videos?: Array<{ id: string; name?: string }>;
 }) {
   const instagramHandle = (instagramLink ?? "").trim().replace(/^@/, "");
   const dayDateFormatted = formatSessionDayDate(sessionDate);
@@ -74,5 +77,18 @@ export function buildWhatsAppMessage({
     ? `⏰ Jam EXIF: *${currentSubfolder}*\n`
     : "";
 
-  return `${header}Saya mau pesan/beli foto jepretan di:\n${locationText}${dateText}${folderText}\n📄 Daftar Foto (${photos.length} foto):\n${fileList}`;
+  const videoList = videos
+    .map((video, index) => `${index + 1}. *${video.name || `Video ${index + 1}`}*`)
+    .join("\n");
+  const photoSection = photos.length || !videos.length
+    ? `📄 Daftar Foto (${photos.length} foto):\n${fileList}`
+    : "";
+  const videoSection = videos.length
+    ? `🎬 Daftar Video (${videos.length} video):\n${videoList}`
+    : "";
+  const what = photos.length && videos.length ? "foto & video" : videos.length ? "video" : "foto jepretan";
+
+  return `${header}Saya mau pesan/beli ${what} di:\n${locationText}${dateText}${folderText}\n${[photoSection, videoSection]
+    .filter(Boolean)
+    .join("\n\n")}`;
 }
