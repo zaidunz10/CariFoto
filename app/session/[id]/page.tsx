@@ -73,8 +73,11 @@ async function SessionDetailLoader({
 }) {
   const { id } = await params;
   const numericId = Number(id);
-  const { session, notFound: isMissing, error } =
-    await fetchSessionByIdServer(numericId);
+  const {
+    session,
+    notFound: isMissing,
+    error,
+  } = await fetchSessionByIdServer(numericId);
 
   if (isMissing) {
     notFound();
@@ -106,15 +109,13 @@ async function SessionDetailLoader({
   // internal links, so each session page has substantial crawlable text instead of only
   // the client gallery's "Memuat..." placeholder. This is what makes Google treat the
   // pages as distinct and worth indexing (the duplicate / not-indexed report).
-  // Cover + count come from the photos table only (one cheap query). Sessions whose photos
-  // live only in Drive are left without a cover here on purpose: counting them would fire up
-  // to dozens of Drive API calls per page across hundreds of crawled sessions. The unique
-  // heading, description and internal links below are what fix the thin/duplicate pages.
-  let coverFileId: string | null = null;
+  // Photo count from the photos table (one cheap query), shown as a small badge. No cover
+  // image here on purpose: the Drive photos are low-res watermarked previews, so one blown
+  // up to a full-width cover looks bad. The heading, description and internal links are what
+  // fix the thin/duplicate pages for SEO; a crisp cover would need the app to store one.
   let photoCount = 0;
   const stats = await fetchSessionPhotoStats([numericId]);
   if (stats[numericId]) {
-    coverFileId = stats[numericId].coverFileId;
     photoCount = stats[numericId].photoCount;
   }
 
@@ -175,20 +176,6 @@ async function SessionDetailLoader({
             </Link>
           )}
         </div>
-
-        {coverFileId && (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`https://drive.google.com/thumbnail?id=${coverFileId}&sz=w1200`}
-              alt={`Foto motoran ${session.location}${dateLabel ? ` ${dateLabel}` : ""}${handle ? ` oleh @${handle}` : ""}`}
-              width={1200}
-              height={675}
-              loading="eager"
-              className="mt-4 max-h-72 w-full rounded-2xl border border-[#302A3A] object-cover"
-            />
-          </>
-        )}
       </section>
 
       <SessionDetailClient initialSession={session} />

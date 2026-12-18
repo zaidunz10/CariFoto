@@ -1250,12 +1250,12 @@ export default function SessionDetailClient({
           <h2 className="text-xs font-bold text-[#AAA1B8] sm:text-sm">
             PILIH SUB-FOLDER JAM EXIF:
           </h2>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="ui-stagger grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
             {driveFolders.map((folder) => (
               <div
                 key={folder.id}
                 onClick={() => handleOpenFolder(folder)}
-                className="flex min-w-45 cursor-pointer items-center justify-between rounded-xl border border-[#302A3A] bg-[#181520] p-3.5 shadow-md transition-all hover:border-[#7B4FE0]"
+                className="ui-tap flex min-w-45 cursor-pointer items-center justify-between rounded-xl border border-[#302A3A] bg-[#181520] p-3.5 shadow-md transition-all hover:border-[#7B4FE0]"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="shrink-0 text-xl">
@@ -1340,7 +1340,7 @@ export default function SessionDetailClient({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
+        <div className="ui-stagger grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
           {displayedPhotos.map((photo) => {
             const isSelected = selectedPhotoIds.includes(photo.id);
             const scanMatchPercent = isScanMode
@@ -1371,7 +1371,7 @@ export default function SessionDetailClient({
 
                   setSelectedPhoto(photo);
                 }}
-                className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-[#181520] shadow-md transition-all ${
+                className={`group ui-tap relative cursor-pointer overflow-hidden rounded-xl border bg-[#181520] shadow-md transition-all ${
                   isSelected
                     ? "border-[#7B4FE0] ring-2 ring-[#7B4FE0]/40"
                     : "border-[#302A3A] hover:border-[#7B4FE0]"

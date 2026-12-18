@@ -622,7 +622,7 @@ export default function HomeClient({
   const isHuntingScopeMissing = Boolean(scanResult) && scanScopeMode === "idle";
   const huntingScopePicker = (
     <div
-      className={`space-y-3 rounded-xl ${
+      className={`ui-rise space-y-3 rounded-xl ${
         isHuntingScopeMissing
           ? "border border-amber-400/60 bg-amber-400/10 p-3"
           : ""
@@ -904,11 +904,11 @@ export default function HomeClient({
           </div>
 
           {isMotorSearchOpen && (
-            <div className="mt-4">
+            <div className="ui-rise mt-4">
               <p className="mb-2 text-xs font-bold text-white sm:text-sm">
                 Mau cari pakai apa?
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="ui-stagger grid grid-cols-2 gap-2">
                 {(
                   [
                     {
@@ -957,7 +957,7 @@ export default function HomeClient({
           )}
 
           {isMotorSearchOpen && motorSearchMode === "manual" && (
-            <div className="mt-4">
+            <div className="ui-rise mt-4">
               <ManualPhotoSearch
                 scopeLabel={
                   selectedLocation || selectedDate
@@ -989,7 +989,7 @@ export default function HomeClient({
           )}
 
           {motorSearchMode === "scan" && (isMotorSearchOpen || scanResult) && (
-            <div className="mt-4">
+            <div className="ui-rise mt-4">
               <VehicleScanPanel
                 scanResult={scanResult}
                 matchedCount={globalScanResults.length}
@@ -1030,7 +1030,7 @@ export default function HomeClient({
 
         {/* Hasil Scan AI Global / Event (baru tampil setelah Event & Tanggal atau Global dipilih) */}
         {scanResult && scanScopeMode !== "idle" && (
-          <section className="mb-8 space-y-4">
+          <section className="ui-rise mb-8 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white sm:text-base">
@@ -1086,7 +1086,7 @@ export default function HomeClient({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              <div className="ui-stagger grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                 {globalScanResults.map((item) => {
                   const formattedSessionDate = formatSessionDayDate(
                     item.session.session_date,
@@ -1099,7 +1099,7 @@ export default function HomeClient({
                     <div
                       key={`${item.session.id}-${item.metadata.id}`}
                       onClick={() => setSelectedScanPhoto(item)}
-                      className="group cursor-pointer overflow-hidden rounded-xl border border-[#302A3A] bg-[#181520] shadow-md transition-all hover:border-[#7B4FE0]"
+                      className="group ui-tap cursor-pointer overflow-hidden rounded-xl border border-[#302A3A] bg-[#181520] shadow-md transition-all hover:border-[#7B4FE0]"
                     >
                       <div className="relative aspect-square w-full bg-[#0F172A] p-1">
                         <ViewportPhoto
@@ -1206,7 +1206,7 @@ export default function HomeClient({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="ui-stagger grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {visibleSessions.slice(0, sessionLimit).map((session) => {
                   const rawIg = session.instagram_link?.replace(/^@/, "").trim();
                   const normalizedWa = normalizeWhatsAppNumber(
