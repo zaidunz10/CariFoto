@@ -46,6 +46,15 @@ function getServerSupabaseClient() {
   return getServiceSupabaseClient() ?? getAnonServerClient();
 }
 
+/**
+ * photographer_id hanya ikut dibaca dengan kunci service role. Kunci publik ditolak membaca kolom itu
+ * (penguncian sessions), dan seluruh query akan gagal ("permission denied for table sessions").
+ * Tanpa kunci service role: sesi tetap tampil, hanya pengelompokan per fotografer & sematan yang hilang.
+ */
+function withOwnerColumn(columns: string): string {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ? `${columns},photographer_id` : columns;
+}
+
 function getAnonServerClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -81,7 +90,7 @@ export async function fetchSessionsServer(): Promise<{
     const [{ data, error }, ranks] = await Promise.all([
       client
         .from("sessions")
-        .select(`${BROWSER_SESSION_COLUMNS},photographer_id`)
+        .select(withOwnerColumn(BROWSER_SESSION_COLUMNS))
         .is("deleted_at", null)
         .order("created_at", { ascending: false }),
       fetchPinnedAccountRanks(client),
@@ -91,7 +100,7 @@ export async function fetchSessionsServer(): Promise<{
       return { sessions: [], error: error.message };
     }
 
-    const sessions = ((data || []) as Session[]).map((session) => ({
+    const sessions = ((data || []) as unknown as Session[]).map((session) => ({
       ...toBrowserSession(session),
       pin_rank: rankOf(session, ranks),
     }));
@@ -169,8 +178,8 @@ export async function fetchSessionSitemapEntries(): Promise<
 // Columns for photographer and location pages. photographer_id holds an email or account id:
 // it is only used on the server (grouping, profile photo, pinning) and must never reach the
 // browser. Pass rows through toBrowserSession() before handing them to a client component.
-const PUBLIC_SESSION_COLUMNS =
-  "id,photographer_id,location,session_date,created_at,instagram_link,whatsapp_number,total_photos,drive_folder_id";
+const PUBLIC_SESSION_COLUMNS_NO_OWNER =
+  "id,location,session_date,created_at,instagram_link,whatsapp_number,total_photos,drive_folder_id";
 
 export async function fetchPublicSessionsServer(): Promise<{
   sessions: Session[];
@@ -185,7 +194,7 @@ export async function fetchPublicSessionsServer(): Promise<{
     const [{ data, error }, ranks] = await Promise.all([
       client
         .from("sessions")
-        .select(PUBLIC_SESSION_COLUMNS)
+        .select(withOwnerColumn(PUBLIC_SESSION_COLUMNS_NO_OWNER))
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(5000),
@@ -193,7 +202,7 @@ export async function fetchPublicSessionsServer(): Promise<{
     ]);
 
     if (error) return { sessions: [], error: error.message };
-    const sessions = ((data || []) as Session[]).map((session) => ({
+    const sessions = ((data || []) as unknown as Session[]).map((session) => ({
       ...session,
       pin_rank: rankOf(session, ranks),
     }));
