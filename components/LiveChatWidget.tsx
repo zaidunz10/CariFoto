@@ -554,8 +554,13 @@ export default function LiveChatWidget({
   useEffect(() => {
     if (!isValidChatId(riderId)) return;
 
+    // Muat ulang hanya jika tab disembunyikan cukup lama (>= 1 menit); bolak-balik tab sebentar
+    // tidak perlu mengambil 500 pesan lagi, pesan baru tetap masuk lewat Realtime.
+    let hiddenAt = 0;
     function handleVisibilityChange() {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+      } else if (document.visibilityState === "visible" && hiddenAt > 0 && Date.now() - hiddenAt >= 60000) {
         void loadAllMessages(true);
       }
     }
@@ -618,16 +623,9 @@ export default function LiveChatWidget({
         },
         handleRealtimeInsert,
       )
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `sender_id=eq.${riderId}`,
-        },
-        handleRealtimeInsert,
-      )
+      // Pesan yang dikirim rider sendiri tidak perlu langganan INSERT sender_id: hasil insert sudah
+      // dikembalikan server dan langsung digabung (sendMessage). UPDATE sender_id tetap dipakai
+      // untuk tanda "dibaca" dari fotografer.
       .on(
         "postgres_changes",
         {
@@ -659,14 +657,15 @@ export default function LiveChatWidget({
   }, [riderId, markSessionRead]);
 
   // Fallback when realtime is down (blocked websocket, flaky mobile network):
-  // poll so new photographer replies still show up as unread.
+  // poll so new photographer replies still show up as unread. Every 2 minutes and only while
+  // the tab is visible (was 20 s, a large share of the messages SELECT load).
   useEffect(() => {
     if (!isValidChatId(riderId) || isRealtimeLive) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadAllMessages(true);
       }
-    }, 20000);
+    }, 120000);
     return () => window.clearInterval(timer);
   }, [riderId, isRealtimeLive, loadAllMessages]);
 
