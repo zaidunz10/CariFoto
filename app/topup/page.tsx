@@ -23,6 +23,7 @@ import {
   rupiah,
 } from "@/lib/topup";
 import { CONTACT_PHONE } from "@/lib/site";
+import TopUpGuide from "@/components/TopUpGuide";
 
 /** Nota pesanan untuk dikirim ke WhatsApp admin. */
 function whatsAppNotaLink(order: TopUpOrder, email: string | undefined): string {
@@ -274,6 +275,9 @@ export default function TopUpPage() {
           Khusus fotografer pengguna aplikasi <b className="text-white">Watermark Pro</b>. 1 kredit = 1 foto
           yang berhasil dikenali AI (plat, motor, warna). Foto yang tidak terbaca tidak memotong kredit.
         </p>
+
+        {/* Panduan langkah demi langkah; terbuka hanya saat diketuk */}
+        <TopUpGuide />
 
         {loadingUser ? (
           <div className={`${CARD} text-center text-sm text-[#AAA1B8]`}>Memuat...</div>

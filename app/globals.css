@@ -187,6 +187,47 @@ body {
   transform: scale(0.98);
 }
 
+/* ===== Panduan "Cara top up" (/topup): jari mengetuk, riak, garis pindai QR, centang ===== */
+@keyframes tgTap {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  40% { transform: translate3d(-6px, -6px, 0) scale(1); }
+  55% { transform: translate3d(-6px, -6px, 0) scale(0.86); }
+  70% { transform: translate3d(-6px, -6px, 0) scale(1); }
+}
+.tg-finger { animation: tgTap 1.6s ease-in-out infinite; }
+
+@keyframes tgRipple {
+  0%, 50% { transform: scale(0.5); opacity: 0; }
+  56% { transform: scale(0.6); opacity: 0.75; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+.tg-ripple { animation: tgRipple 1.6s ease-out infinite; }
+
+@keyframes tgScan {
+  0%, 100% { top: 8%; }
+  50% { top: 86%; }
+}
+.tg-scan { animation: tgScan 2s ease-in-out infinite; }
+
+@keyframes tgPop {
+  0% { transform: scale(0); opacity: 0; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.tg-pop { animation: tgPop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) 400ms both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-finger,
+  .tg-ripple,
+  .tg-scan,
+  .tg-pop {
+    animation: none !important;
+  }
+  .tg-ripple {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-rise,
   .ui-stagger > * {

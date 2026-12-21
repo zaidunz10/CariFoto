@@ -29,7 +29,7 @@ import {
   getPhotoImageUrl,
   resolveCanonicalSelectValue,
   isVideoFolderName,
-  orderFoldersVideoFirst,
+  splitSessionRoot,
   withActiveSelectOption,
 } from "@/lib/drive";
 import { supabase } from "@/lib/supabase";
@@ -89,8 +89,7 @@ async function fetchDriveFolderItems(folderId: string): Promise<{
       });
 
     return {
-      // Folder "Video" (dibuat aplikasi) selalu paling depan
-      folders: orderFoldersVideoFirst((json.folders || []).sort(sortNatural)),
+      folders: (json.folders || []).sort(sortNatural),
       photos: (json.photos || []).sort(sortNatural),
       videos: (json.videos || []).sort(sortNatural),
       error: null,
@@ -169,6 +168,11 @@ export default function SessionDetailClient({
   const [folderStack, setFolderStack] = useState<
     { id: string; name: string }[]
   >([]);
+  // Pembagian isi folder utama sesi: pilihan Foto / Video (lihat splitSessionRoot).
+  const [rootSplit, setRootSplit] = useState<{
+    videoFolder: DriveItem | null;
+    mode: "photos" | "videos" | "both";
+  }>({ videoFolder: null, mode: "photos" });
 
   const [isLoading, setIsLoading] = useState<boolean>(() =>
     Boolean(initialRootFolderId),
@@ -249,6 +253,15 @@ export default function SessionDetailClient({
 
     fetchDriveFolderItems(initialRootFolderId).then((result) => {
       if (requestId !== folderRequestIdRef.current) return;
+      const split = splitSessionRoot(result.folders, result.photos.length);
+      setRootSplit({ videoFolder: split.videoFolder, mode: split.mode });
+      if (split.mode === "videos" && split.videoFolder) {
+        // Sesi yang isinya hanya video: langsung tampilkan video.
+        const video = split.videoFolder;
+        setFolderStack([{ id: video.id, name: video.name }]);
+        loadDriveFolderContent(video.id);
+        return;
+      }
       setDriveFolders(result.folders);
       setDrivePhotos(result.photos);
       setDriveVideos(result.videos);
@@ -259,7 +272,7 @@ export default function SessionDetailClient({
     return () => {
       folderRequestIdRef.current += 1;
     };
-  }, [initialRootFolderId]);
+  }, [initialRootFolderId, loadDriveFolderContent]);
 
   useEffect(() => {
     const client = supabase;
@@ -739,6 +752,10 @@ export default function SessionDetailClient({
     } else {
       const newStack = [...folderStack];
       newStack.pop();
+      if (newStack.length === 0 && rootSplit.mode === "videos") {
+        router.push("/");
+        return;
+      }
       setFolderStack(newStack);
 
       const targetFolderId =
@@ -752,7 +769,30 @@ export default function SessionDetailClient({
     }
   }
 
-  const hasSearchData = !isLoadingMetadata && photoMetadata.length > 0;
+  const videoRootId = rootSplit.videoFolder?.id ?? null;
+  const inVideoTab = videoRootId !== null && folderStack[0]?.id === videoRootId;
+  const showMediaTabs = rootSplit.mode === "both";
+  // Folder utama sesi "foto + video": folder Video tidak ikut daftar jam foto.
+  const visibleFolders =
+    showMediaTabs && folderStack.length === 0 && videoRootId
+      ? driveFolders.filter((folder) => folder.id !== videoRootId)
+      : driveFolders;
+
+  function openPhotoTab() {
+    if (!inVideoTab || !initialRootFolderId) return;
+    setFolderStack([]);
+    loadDriveFolderContent(initialRootFolderId);
+  }
+
+  function openVideoTab() {
+    const video = rootSplit.videoFolder;
+    if (inVideoTab || !video) return;
+    setFolderStack([{ id: video.id, name: video.name }]);
+    loadDriveFolderContent(video.id);
+  }
+
+  // Pencarian/filter AI (plat, motor, warna) hanya untuk foto.
+  const hasSearchData = !inVideoTab && !isLoadingMetadata && photoMetadata.length > 0;
   const selectableItems = [...displayedPhotos, ...driveVideos];
   const isAllSelected =
     selectableItems.length > 0 &&
@@ -1244,14 +1284,39 @@ export default function SessionDetailClient({
         </div>
       )}
 
+      {/* Pilihan Foto / Video: hanya untuk sesi yang punya keduanya */}
+      {showMediaTabs && (
+        <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[#302A3A] bg-[#181520] p-1" role="tablist">
+          {([
+            ["photo", "📷 Foto", !inVideoTab, openPhotoTab],
+            ["video", "🎬 Video", inVideoTab, openVideoTab],
+          ] as const).map(([key, label, active, onClick]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={onClick}
+              className={`ui-tap rounded-lg py-2.5 text-sm font-bold transition ${
+                active
+                  ? "bg-[#7B4FE0] text-white shadow-md shadow-[#7B4FE0]/25"
+                  : "text-[#AAA1B8] hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Subfolders Jam EXIF */}
-      {driveFolders.length > 0 && (
+      {visibleFolders.length > 0 && (
         <section className="mb-6 space-y-2">
           <h2 className="text-xs font-bold text-[#AAA1B8] sm:text-sm">
-            PILIH SUB-FOLDER JAM EXIF:
+            {inVideoTab ? "PILIH FOLDER JAM VIDEO:" : "PILIH SUB-FOLDER JAM EXIF:"}
           </h2>
           <div className="ui-stagger grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-            {driveFolders.map((folder) => (
+            {visibleFolders.map((folder) => (
               <div
                 key={folder.id}
                 onClick={() => handleOpenFolder(folder)}
@@ -1259,7 +1324,7 @@ export default function SessionDetailClient({
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="shrink-0 text-xl">
-                    {isVideoFolderName(folder.name) ? "🎬" : "📁"}
+                    {inVideoTab || isVideoFolderName(folder.name) ? "🎬" : "📁"}
                   </span>
                   <span className="overflow-hidden text-ellipsis whitespace-nowrap text-xs font-bold text-white sm:text-sm">
                     {folder.name}
@@ -1275,7 +1340,7 @@ export default function SessionDetailClient({
       )}
 
       {/* Banner iklan di bawah daftar folder jam; tersembunyi selama belum ada iklan */}
-      {driveFolders.length > 0 && (
+      {visibleFolders.length > 0 && (
         <AdBanner
           client={ADSENSE_CLIENT}
           slot={ADSENSE_SLOT_SESSION_PAGE}
@@ -1316,7 +1381,7 @@ export default function SessionDetailClient({
             </button>
           )}
         </div>
-      ) : driveFolders.length === 0 &&
+      ) : visibleFolders.length === 0 &&
         displayedPhotos.length === 0 &&
         driveVideos.length === 0 &&
         !isFilteringOrScanning ? (

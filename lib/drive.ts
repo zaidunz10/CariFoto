@@ -696,6 +696,23 @@ export function isVideoFolderName(name?: string | null): boolean {
   return (name ?? "").trim().toLowerCase() === "video";
 }
 
+/**
+ * Isi folder utama sesi dibagi untuk pilihan Foto / Video:
+ * - "both": ada folder Video dan ada foto (folder jam / foto lepas) → tampilkan pilihan.
+ * - "videos": hanya folder Video → langsung buka video.
+ * - "photos": tidak ada folder Video → tampil seperti biasa.
+ */
+export function splitSessionRoot<T extends { name: string }>(
+  folders: T[],
+  rootPhotoCount: number,
+): { videoFolder: T | null; photoFolders: T[]; mode: "photos" | "videos" | "both" } {
+  const videoFolder = folders.find((folder) => isVideoFolderName(folder.name)) ?? null;
+  const photoFolders = folders.filter((folder) => !isVideoFolderName(folder.name));
+  if (!videoFolder) return { videoFolder: null, photoFolders, mode: "photos" };
+  const hasPhotos = photoFolders.length > 0 || rootPhotoCount > 0;
+  return { videoFolder, photoFolders, mode: hasPhotos ? "both" : "videos" };
+}
+
 /** Folder "Video" ditaruh paling depan; urutan folder lain tidak berubah. */
 export function orderFoldersVideoFirst<T extends { name: string }>(folders: T[]): T[] {
   const videoFolders = folders.filter((folder) => isVideoFolderName(folder.name));

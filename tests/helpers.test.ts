@@ -20,6 +20,7 @@ import {
   sanitizeDownloadFilename,
   sanitizePlateSearchInput,
   splitCandidateValues,
+  splitSessionRoot,
   withActiveSelectOption,
 } from "../lib/drive";
 import {
@@ -165,6 +166,15 @@ test("video helpers: folder order, duration, and WA order message with videos", 
   assert.deepEqual(orderFoldersVideoFirst([{ id: "a", name: "07.00 - 08.00" }]).map((f) => f.id), ["a"]);
   assert.equal(isVideoFolderName(" video "), true);
   assert.equal(isVideoFolderName("Video Lama"), false);
+
+  // Pilihan Foto / Video di halaman sesi
+  const split = splitSessionRoot(folders, 0);
+  assert.equal(split.mode, "both");
+  assert.equal(split.videoFolder?.id, "v");
+  assert.deepEqual(split.photoFolders.map((f) => f.id), ["a", "b"]);
+  assert.equal(splitSessionRoot([{ id: "v", name: "Video" }], 0).mode, "videos");
+  assert.equal(splitSessionRoot([{ id: "v", name: "Video" }], 12).mode, "both");
+  assert.equal(splitSessionRoot([{ id: "a", name: "07.00 - 08.00" }], 0).mode, "photos");
 
   assert.equal(formatVideoDuration("83500"), "1:24");
   assert.equal(formatVideoDuration(5000), "0:05");
