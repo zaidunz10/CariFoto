@@ -20,11 +20,11 @@ export default function ErrorPage({
       : "Terjadi kesalahan tak terduga saat memuat halaman.";
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-      <div className="w-full max-w-md rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center shadow-2xl">
+    <main className="flex min-h-screen items-center justify-center bg-paper px-4 text-ink">
+      <div className="w-full max-w-md rounded-2xl border border-line bg-white p-6 text-center shadow-2xl">
         <span className="mb-3 block text-4xl">⚠️</span>
-        <h1 className="text-lg font-bold text-white">Terjadi Kesalahan</h1>
-        <p className="mt-2 text-xs leading-relaxed text-[#AAA1B8] sm:text-sm">
+        <h1 className="text-lg font-bold text-ink">Terjadi Kesalahan</h1>
+        <p className="mt-2 text-xs leading-relaxed text-muted sm:text-sm">
           {message}
         </p>
 
@@ -32,13 +32,13 @@ export default function ErrorPage({
           <button
             type="button"
             onClick={() => retry()}
-            className="rounded-xl bg-[#7B4FE0] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#683ec9]"
+            className="rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-ink transition hover:bg-accent-strong"
           >
             Coba Lagi
           </button>
           <Link
             href="/"
-            className="rounded-xl border border-[#302A3A] bg-[#100E17] px-4 py-2.5 text-xs font-bold text-[#AAA1B8] transition hover:border-[#7B4FE0] hover:text-white"
+            className="rounded-xl border border-line bg-paper px-4 py-2.5 text-xs font-bold text-muted transition hover:border-ink hover:text-ink"
           >
             Kembali ke Beranda
           </Link>

@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     const query = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
     const fields = encodeURIComponent(
-      "nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink,videoMediaMetadata(durationMillis))",
+      "nextPageToken,files(id,name,mimeType,thumbnailLink,webViewLink,videoMediaMetadata(durationMillis,width,height),imageMediaMetadata(width,height,rotation))",
     );
 
     const allFiles: DriveItem[] = [];

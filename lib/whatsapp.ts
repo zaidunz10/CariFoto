@@ -43,6 +43,24 @@ export function formatSessionDayDate(dateStr?: string | null) {
   }).format(parsed);
 }
 
+/** Short form for compact UI: "Minggu, 29 Nov 2026". */
+export function formatSessionShortDate(dateStr?: string | null) {
+  if (!dateStr) return "";
+
+  const value = dateStr.slice(0, 10);
+  if (!value || value === "null") return "";
+
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return value;
+
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(parsed);
+}
+
 export function buildWhatsAppMessage({
   sessionLocation,
   sessionDate,

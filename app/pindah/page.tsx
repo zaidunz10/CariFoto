@@ -25,15 +25,15 @@ export default function PindahPage() {
   }, [])
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-      <div className="w-full max-w-sm rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center shadow-2xl">
+    <main className="flex min-h-screen items-center justify-center bg-paper px-4 text-ink">
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-white p-6 text-center shadow-2xl">
         <p className="text-sm font-bold">CariFoto pindah alamat</p>
-        <p className="mt-2 text-xs text-[#AAA1B8]">
+        <p className="mt-2 text-xs text-muted">
           Sedang mengalihkan ke alamat baru…
         </p>
         <a
           href={SITE_URL}
-          className="mt-4 inline-block text-xs font-bold text-[#B79CFF] hover:underline"
+          className="mt-4 inline-block text-xs font-bold text-ink hover:underline"
         >
           Klik di sini kalau tidak otomatis
         </a>

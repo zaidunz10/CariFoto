@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import BottomNav from "@/components/BottomNav";
+import SiteHeader from "@/components/SiteHeader";
 import DriveThumb from "@/components/DriveThumb";
 import LiveChatWidget, { type LiveChatOpenSignal } from "@/components/LiveChatWidget";
 import PhotographerAvatar from "@/components/PhotographerAvatar";
@@ -132,26 +133,28 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
   }
 
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink md:pb-12">
+      <SiteHeader active="photographers" />
+      <div className="px-4 py-6 sm:px-[5%] md:py-10">
       <div className="mx-auto w-full max-w-3xl">
         <Link
           href="/fotografer"
           prefetch={false}
-          className="text-xs font-bold text-[#AAA1B8] transition hover:text-white"
+          className="text-xs font-bold text-muted transition hover:text-ink"
         >
           ← Semua fotografer
         </Link>
 
-        <section className="mt-3 overflow-hidden rounded-2xl border border-[#302A3A] bg-[#181520]">
-          <div className="relative h-36 w-full bg-[#23143D] sm:h-48">
+        <section className="mt-3 overflow-hidden rounded-2xl border border-line bg-white">
+          <div className="relative h-36 w-full bg-ink sm:h-48">
             <DriveThumb
               fileId={coverFileId}
               alt={`Foto terbaru dari @${studio.handle}`}
               size={1200}
               className="h-full w-full object-cover opacity-80"
-              fallback={<div className="h-full w-full bg-[#2B1B4A]" />}
+              fallback={<div className="h-full w-full bg-ink-2" />}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#181520] via-[#181520]/30 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-white via-white/30 to-transparent" />
           </div>
 
           <div className="relative -mt-10 px-4 pb-4 sm:px-6">
@@ -159,31 +162,31 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
               <PhotographerAvatar
                 handle={studio.handle}
                 avatarUrl={studio.avatarUrl}
-                className="h-20 w-20 border-4 border-[#181520] text-2xl"
+                className="h-20 w-20 border-4 border-white text-2xl"
               />
               <div className="min-w-0 pb-1">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-[#B79CFF]">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-ink">
                   Studio fotografer
                 </p>
                 <h1 className="truncate text-xl font-black sm:text-2xl">@{studio.handle}</h1>
                 {studio.topLocation && (
-                  <p className="truncate text-xs text-[#AAA1B8]">📍 Sering di {studio.topLocation}</p>
+                  <p className="truncate text-xs text-muted">📍 Sering di {studio.topLocation}</p>
                 )}
               </div>
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+              <div className="rounded-xl bg-paper px-2 py-2.5">
                 <p className="text-lg font-black">{numberFormat.format(studio.sessionCount)}</p>
-                <p className="text-[11px] text-[#AAA1B8]">sesi</p>
+                <p className="text-[11px] text-muted">sesi</p>
               </div>
-              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+              <div className="rounded-xl bg-paper px-2 py-2.5">
                 <p className="text-lg font-black">{numberFormat.format(studio.photoCount)}</p>
-                <p className="text-[11px] text-[#AAA1B8]">foto</p>
+                <p className="text-[11px] text-muted">foto</p>
               </div>
-              <div className="rounded-xl bg-[#100E17] px-2 py-2.5">
+              <div className="rounded-xl bg-paper px-2 py-2.5">
                 <p className="text-lg font-black">{formatShortDate(studio.lastUploadAt)}</p>
-                <p className="text-[11px] text-[#AAA1B8]">upload terakhir</p>
+                <p className="text-[11px] text-muted">upload terakhir</p>
               </div>
             </div>
 
@@ -191,10 +194,10 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
               <button
                 type="button"
                 onClick={openChat}
-                className="mt-3 w-full rounded-xl bg-[#7B4FE0] px-4 py-3 text-sm font-black text-white shadow-lg shadow-[#7B4FE0]/30 transition hover:bg-[#683ec9]"
+                className="mt-3 w-full rounded-xl bg-accent px-4 py-3 text-sm font-black text-ink transition hover:bg-accent-strong"
               >
                 💬 Tanya di sini lewat Live Chat
-                <span className="mt-0.5 block text-[11px] font-medium text-[#E6DDFF]">
+                <span className="mt-0.5 block text-[11px] font-medium text-ink">
                   Tanpa perlu kasih nomor WhatsApp kamu
                 </span>
               </button>
@@ -205,7 +208,7 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
                 href={`https://instagram.com/${encodeURIComponent(studio.handle)}`}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center transition hover:border-[#7B4FE0]"
+                className="rounded-xl border border-line px-2 py-2.5 text-center transition hover:border-ink"
               >
                 Instagram
               </a>
@@ -214,25 +217,25 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
                   href={waUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center text-[#25D366] transition hover:border-[#25D366]"
+                  className="rounded-xl border border-line px-2 py-2.5 text-center text-success transition hover:border-ink"
                 >
                   WhatsApp
                 </a>
               ) : (
-                <span className="rounded-xl border border-[#302A3A] px-2 py-2.5 text-center text-[#6F6680]">
+                <span className="rounded-xl border border-line px-2 py-2.5 text-center text-muted">
                   WhatsApp
                 </span>
               )}
               <button
                 type="button"
                 onClick={handleShare}
-                className="rounded-xl border border-[#302A3A] px-2 py-2.5 transition hover:border-[#7B4FE0]"
+                className="rounded-xl border border-line px-2 py-2.5 transition hover:border-ink"
               >
                 Bagikan
               </button>
             </div>
             {shareMessage && (
-              <p role="status" className="mt-2 select-all break-all text-center text-[11px] text-[#B79CFF]">{shareMessage}</p>
+              <p role="status" className="mt-2 select-all break-all text-center text-[11px] text-ink">{shareMessage}</p>
             )}
           </div>
         </section>
@@ -240,18 +243,18 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
         <section className="mt-6">
           <div className="flex items-end justify-between gap-3">
             <h2 className="text-base font-black sm:text-lg">Semua sesi</h2>
-            <p className="text-xs text-[#AAA1B8]">Pilih sesi, lalu cari fotomu</p>
+            <p className="text-xs text-muted">Pilih sesi, lalu cari fotomu</p>
           </div>
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cari lokasi atau tanggal, misal Ciwidey"
-            className="mt-3 w-full rounded-xl border border-[#302A3A] bg-[#181520] px-4 py-3 text-sm text-white outline-none placeholder:text-[#6F6680] focus:border-[#7B4FE0]"
+            className="mt-3 w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none placeholder:text-muted focus:border-ink"
           />
 
           {visibleSessions.length === 0 ? (
-            <p className="mt-4 rounded-2xl border border-[#302A3A] bg-[#181520] p-5 text-center text-xs text-[#AAA1B8]">
+            <p className="mt-4 rounded-2xl border border-line bg-white p-5 text-center text-xs text-muted">
               Tidak ada sesi yang cocok. Coba kata lain.
             </p>
           ) : (
@@ -263,9 +266,9 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
                     <Link
                       href={`/session/${session.id}`}
                       prefetch={false}
-                      className="flex items-center gap-3 rounded-2xl border border-[#302A3A] bg-[#181520] p-2.5 transition hover:border-[#7B4FE0]"
+                      className="flex items-center gap-3 rounded-2xl border border-line bg-white p-2.5 transition hover:border-ink"
                     >
-                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-[#23143D]">
+                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-ink">
                         <DriveThumb
                           fileId={session.cover_file_id}
                           alt={`Foto sesi ${session.location}`}
@@ -278,21 +281,21 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
                       </div>
                       <div className="min-w-0 flex-1">
                         <h3 className="truncate text-sm font-bold">{session.location}</h3>
-                        <p className="truncate text-[11px] text-[#AAA1B8]">
+                        <p className="truncate text-[11px] text-muted">
                           {date || "Tanggal belum diisi"}
                         </p>
                         {session.total_photos > 0 && (
-                          <p className="text-[11px] text-[#AAA1B8]">
+                          <p className="text-[11px] text-muted">
                             {numberFormat.format(session.total_photos)} foto
                           </p>
                         )}
                       </div>
                       {session.is_new ? (
-                        <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                           Baru
                         </span>
                       ) : (
-                        <span className="shrink-0 text-lg text-[#6F6680]">›</span>
+                        <span className="shrink-0 text-lg text-muted">›</span>
                       )}
                     </Link>
                   </li>
@@ -303,6 +306,7 @@ export default function StudioClient({ studio, studioUrl }: StudioClientProps) {
         </section>
       </div>
 
+      </div>
       <BottomNav active="home" />
 
       {latestSessionId && (

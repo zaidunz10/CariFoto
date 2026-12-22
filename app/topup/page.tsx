@@ -1,6 +1,7 @@
 "use client";
 
 import type { User } from "@supabase/supabase-js";
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -24,6 +25,19 @@ import {
 } from "@/lib/topup";
 import { CONTACT_PHONE } from "@/lib/site";
 import TopUpGuide from "@/components/TopUpGuide";
+import Logo from "@/components/ui/Logo";
+import {
+  ApertureIcon,
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  DownloadIcon,
+  GoogleIcon,
+  HelpIcon,
+  QrScanIcon,
+  WhatsAppIcon,
+} from "@/components/ui/Icons";
 
 /** Nota pesanan untuk dikirim ke WhatsApp admin. */
 function whatsAppNotaLink(order: TopUpOrder, email: string | undefined): string {
@@ -40,14 +54,8 @@ function whatsAppNotaLink(order: TopUpOrder, email: string | undefined): string 
 type Stage =
   | { kind: "choose" }
   | { kind: "paying"; order: TopUpOrder }
-  | { kind: "paid"; credits: number; balance: number | null }
+  | { kind: "paid"; credits: number; balance: number | null; amount?: number }
   | { kind: "ended"; message: string; order?: TopUpOrder };
-
-const CARD = "w-full rounded-2xl border border-[#302A3A] bg-[#181520] p-5 shadow-xl";
-const BUTTON =
-  "w-full rounded-xl bg-[#7B4FE0] px-4 py-3 text-sm font-bold text-white shadow-lg shadow-[#7B4FE0]/30 transition hover:bg-[#6A3FD0] disabled:cursor-not-allowed disabled:opacity-50";
-const GHOST =
-  "rounded-xl border border-[#302A3A] px-4 py-2 text-xs font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0]";
 
 function errorText(err: unknown): string {
   if (err instanceof TopUpError || err instanceof Error) return err.message;
@@ -67,6 +75,10 @@ export default function TopUpPage() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>({ kind: "choose" });
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [showCustom, setShowCustom] = useState(false);
+  const [showQrAgain, setShowQrAgain] = useState(false);
+  const [statusCheckFailed, setStatusCheckFailed] = useState(false);
   // Jam untuk hitung mundur QR; diisi saat QR dibuat (bukan saat render, supaya aman di server).
   const [now, setNow] = useState(0);
 
@@ -149,6 +161,8 @@ export default function TopUpPage() {
           ? await createCustomOrder(customBy, customValueNumber)
           : await createPackageOrder(selected);
       setNow(Date.now());
+      setShowQrAgain(false);
+      setStatusCheckFailed(false);
       setStage({ kind: "paying", order });
     } catch (err) {
       setActionError(errorText(err));
@@ -227,8 +241,15 @@ export default function TopUpPage() {
       checking.current = true;
       try {
         const s = await fetchOrderStatus(payingOrderId);
+        setStatusCheckFailed(false);
         if (s.status === "paid") {
-          setStage({ kind: "paid", credits: s.credits, balance: s.balance });
+          const st = stageRef.current;
+          setStage({
+            kind: "paid",
+            credits: s.credits,
+            balance: s.balance,
+            amount: st.kind === "paying" ? st.order.amount : undefined,
+          });
           setAccount((a) => (a && s.balance !== null ? { ...a, credits: s.balance } : a));
         } else if (s.status === "expired") {
           const st = stageRef.current;
@@ -243,7 +264,8 @@ export default function TopUpPage() {
           setStage({ kind: "ended", message: "Pembayaran gagal atau dibatalkan." });
         }
       } catch {
-        // coba lagi di putaran berikutnya
+        // coba lagi di putaran berikutnya; beri tahu supaya tidak bayar dua kali
+        setStatusCheckFailed(true);
       } finally {
         checking.current = false;
       }
@@ -258,286 +280,641 @@ export default function TopUpPage() {
     stage.kind === "paying"
       ? Math.max(0, Math.floor((new Date(stage.order.expiresAt).getTime() - now) / 1000))
       : 0;
+  const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`;
+
+  // ---- Ringkasan pilihan: kredit tambahan, saldo sesudahnya, total bayar ----
+  const selectedPackage =
+    catalog && selected && selected !== "custom"
+      ? catalog.packages.find((p) => p.id === selected) ?? null
+      : null;
+  const selection: { credits: number; amount: number } | null = selectedPackage
+    ? { credits: selectedPackage.credits, amount: selectedPackage.price_idr }
+    : selected === "custom" && customQuote?.ok
+      ? { credits: customQuote.credits, amount: customQuote.amount }
+      : null;
+  const balance = account?.registered ? account.credits : null;
+  const isManual = account?.mode === "manual";
+  const canPay = Boolean(selection) && !busy;
+
+  const balanceCard = (
+    <div className="on-dark relative overflow-hidden rounded-2xl bg-ink px-6 py-5 text-white">
+      <LensDecoration className="pointer-events-none absolute -right-8 top-1/2 h-48 w-48 -translate-y-1/2 sm:-right-4" />
+      <p className="relative text-lg font-medium text-white/90">Sisa kredit</p>
+      <p className="relative mt-1 text-[2.4rem] font-extrabold leading-none tracking-[-0.03em]">
+        {balance === null || balance === undefined ? "–" : photos(balance)}
+      </p>
+    </div>
+  );
+
+  const accountRow = user && (
+    <div className="flex items-center justify-between gap-3 px-1 py-3">
+      <p className="min-w-0 truncate text-base text-ink" title={user.email ?? undefined}>
+        {user.email}
+      </p>
+      <button
+        type="button"
+        onClick={switchAccount}
+        className="min-h-11 shrink-0 rounded-md px-1 text-[15px] font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3"
+      >
+        Ganti akun
+      </button>
+    </div>
+  );
+
+  const summaryAndPay = (
+    <div>
+      {selection ? (
+        <dl className="divide-y divide-line border-y border-line">
+          <SummaryRow label="Kredit tambahan" value={`+${photos(selection.credits)}`} />
+          {typeof balance === "number" && (
+            <SummaryRow label="Saldo setelah top up" value={photos(balance + selection.credits)} />
+          )}
+          <SummaryRow label="Total bayar" value={rupiah(selection.amount)} strong />
+        </dl>
+      ) : (
+        <p className="border-y border-line py-4 text-[15px] text-muted">
+          Pilih paket atau isi sendiri untuk melihat total bayar.
+        </p>
+      )}
+      <p className="mt-4 text-[15px] text-ink">
+        {isManual
+          ? "Setelah bayar, kirim bukti ke admin lewat WhatsApp. Admin memeriksanya sebelum kredit masuk."
+          : "Halaman ini akan diperbarui setelah pembayaran dikonfirmasi."}
+      </p>
+      {actionError && (
+        <p role="alert" className="mt-3 text-[15px] font-medium text-danger">
+          {actionError}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={pay}
+        disabled={!canPay}
+        className="mt-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] bg-accent px-5 text-lg font-bold text-ink transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <QrScanIcon className="h-7 w-7" />
+        {busy ? "Menyiapkan QRIS…" : "Bayar pakai QRIS"}
+      </button>
+    </div>
+  );
+
+  const packageList = catalog && (
+    <div>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h2 className="text-[1.75rem] font-extrabold leading-tight tracking-[-0.03em] text-ink sm:text-[2.6rem]">
+            Pilih paket
+          </h2>
+          <p className="mt-1 hidden text-lg text-ink sm:block">
+            1 kredit untuk setiap foto yang berhasil dikenali AI.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setGuideOpen(true)}
+          className="min-h-11 shrink-0 rounded-md px-1 text-[15px] font-bold text-ink underline decoration-2 underline-offset-4 sm:hidden"
+        >
+          Cara top up
+        </button>
+      </div>
+      <div role="radiogroup" aria-label="Paket kredit" className="mt-5 border-t border-line">
+        {catalog.packages.map((p) => {
+          const active = selected === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setSelected(p.id)}
+              className={`-mx-px my-1 flex min-h-16 w-full items-center gap-4 rounded-xl border-[1.5px] px-4 text-left transition-colors ${
+                active ? "border-ink bg-accent-soft" : "border-transparent hover:bg-white"
+              }`}
+            >
+              <RadioDot checked={active} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-xl font-extrabold tracking-tight text-ink sm:text-2xl">
+                  {photos(p.credits)}
+                </span>
+                {p.label && p.label !== photos(p.credits) && (
+                  <span className="block text-sm text-muted">{p.label}</span>
+                )}
+              </span>
+              <span className="shrink-0 text-lg font-medium text-ink sm:text-2xl">{rupiah(p.price_idr)}</span>
+            </button>
+          );
+        })}
+        {catalog.custom && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelected("custom");
+              setShowCustom(true);
+            }}
+            className="mt-1 flex min-h-16 w-full items-center gap-4 border-y border-line px-4 py-3 text-left hover:bg-white"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-xl font-extrabold tracking-tight text-ink">Isi sendiri</span>
+              <span className="block text-[15px] text-muted">Tentukan nominal atau jumlah foto</span>
+            </span>
+            <ChevronRightIcon className="h-6 w-6 shrink-0 text-ink" />
+          </button>
+        )}
+      </div>
+      <p className="mt-4 text-[15px] text-ink sm:hidden">
+        Kredit hanya terpakai untuk foto yang berhasil dikenali AI.
+      </p>
+    </div>
+  );
+
+  const customForm = catalog?.custom && (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          setShowCustom(false);
+          if (selected === "custom") setSelected(null);
+        }}
+        className="flex min-h-11 items-center gap-3 rounded-md text-[1.6rem] font-extrabold tracking-tight text-ink sm:text-[2.2rem]"
+      >
+        <ArrowLeftIcon className="h-7 w-7" />
+        Isi sendiri
+      </button>
+      <div role="tablist" aria-label="Isi berdasarkan" className="mt-5 grid grid-cols-2 border-b border-line">
+        {(["idr", "photos"] as const).map((by) => {
+          const active = customBy === by;
+          return (
+            <button
+              key={by}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setCustomBy(by);
+                setCustomValue("");
+              }}
+              className={`relative min-h-12 text-lg ${active ? "font-bold text-ink" : "font-medium text-muted hover:text-ink"}`}
+            >
+              {by === "idr" ? "Rupiah" : "Jumlah foto"}
+              {active && <span className="absolute inset-x-0 -bottom-px h-1 rounded-full bg-ink" />}
+            </button>
+          );
+        })}
+      </div>
+      <label htmlFor="nominal-topup" className="mt-6 block text-lg font-bold text-ink">
+        {customBy === "idr" ? "Nominal top up" : "Jumlah foto"}
+      </label>
+      <div className="relative mt-2">
+        {customBy === "idr" && (
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-extrabold text-ink">
+            Rp
+          </span>
+        )}
+        <input
+          id="nominal-topup"
+          inputMode="numeric"
+          autoComplete="off"
+          value={customValue ? Number(customValue).toLocaleString("id-ID") : ""}
+          onChange={(e) => setCustomValue(e.target.value.replace(/\D/g, "").slice(0, 9))}
+          placeholder={customBy === "idr" ? "50.000" : "10.000"}
+          aria-describedby="nominal-topup-info"
+          className={`min-h-16 w-full rounded-[10px] border-[1.5px] border-ink bg-white pr-4 text-2xl font-extrabold text-ink placeholder:font-semibold placeholder:text-muted ${
+            customBy === "idr" ? "pl-14" : "pl-4"
+          }`}
+        />
+      </div>
+      <p id="nominal-topup-info" className="mt-2 text-[15px] text-ink">
+        {pricePerPhotoText(catalog.custom)} per foto · {rupiah(catalog.custom.minIdr)} sampai {rupiah(catalog.custom.maxIdr)}
+        {customValue && customQuote && !customQuote.ok && (
+          <span className="mt-1 block font-semibold text-danger">{customQuote.reason}</span>
+        )}
+        {customValue && customQuote?.ok && customBy === "photos" && (
+          <span className="mt-1 block text-muted">
+            Dibulatkan menjadi {rupiah(customQuote.amount)} untuk {photos(customQuote.credits)}.
+          </span>
+        )}
+      </p>
+    </div>
+  );
+
+  const pendingOrder =
+    stage.kind === "paying" ? stage.order : stage.kind === "ended" ? stage.order : undefined;
+  const notaSent = Boolean(pendingOrder && notaSentFor === pendingOrder.orderId);
 
   // ---- Tampilan ----
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-6 pb-16 text-white sm:px-8">
-      <div className="mx-auto flex max-w-md flex-col items-center gap-4">
-        <header className="flex w-full items-center justify-between border-b border-[#302A3A] pb-4">
-          <Link href="/" className="text-sm font-bold text-[#D9CBFF]">
-            ← CariFotoku
-          </Link>
-          <h1 className="text-lg font-bold">Top Up Kredit Foto AI</h1>
-          <div className="w-16" />
-        </header>
-
-        <p className="text-center text-xs text-[#AAA1B8]">
-          Khusus fotografer pengguna aplikasi <b className="text-white">Watermark Pro</b>. 1 kredit = 1 foto
-          yang berhasil dikenali AI (plat, motor, warna). Foto yang tidak terbaca tidak memotong kredit.
-        </p>
-
-        {/* Panduan langkah demi langkah; terbuka hanya saat diketuk */}
-        <TopUpGuide />
-
-        {loadingUser ? (
-          <div className={`${CARD} text-center text-sm text-[#AAA1B8]`}>Memuat...</div>
-        ) : !user ? (
-          <div className={`${CARD} text-center`}>
-            <p className="text-sm text-[#D9CBFF]">
-              Masuk dengan <b>Gmail yang sama</b> seperti di aplikasi Watermark Pro, supaya kredit masuk ke
-              akunmu.
-            </p>
-            <button type="button" onClick={login} className={`${BUTTON} mt-4`}>
-              Masuk dengan Google
+    <main className="min-h-screen w-full bg-paper pb-16 text-ink">
+      <header className="on-dark bg-ink text-white">
+        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 px-4 sm:h-[72px] sm:px-[5%]">
+          <Logo />
+          <div className="flex items-center gap-2 sm:gap-4">
+            {account?.mode === "sandbox" && (
+              <span className="rounded-full bg-amber-300 px-3 py-1 text-sm font-bold text-ink">
+                Mode uji coba
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setGuideOpen((v) => !v)}
+              aria-expanded={guideOpen}
+              className="flex min-h-11 items-center gap-2 rounded-md px-2 text-[15px] font-semibold text-white hover:text-accent"
+            >
+              <HelpIcon className="h-7 w-7" />
+              <span className="hidden sm:inline">Cara top up</span>
             </button>
           </div>
-        ) : (
-          <>
-            <div className={CARD}>
-              <div className="text-[11px] text-[#AAA1B8]">Kredit masuk ke:</div>
-              <div className="mt-1 break-all text-sm font-bold">{user.email}</div>
-              {account?.registered && (
-                <div className="mt-2 text-xs text-[#AAA1B8]">
-                  Sisa kredit sekarang:{" "}
-                  <b className="text-[#4ADE80]">{photos(account.credits ?? 0)}</b>
-                </div>
-              )}
-              <button type="button" onClick={switchAccount} className={`${GHOST} mt-3`}>
-                Bukan akun ini? Ganti Gmail
-              </button>
-            </div>
+        </div>
+      </header>
 
-            {loadError && (
-              <div className={`${CARD} text-center text-sm text-[#FCA5A5]`}>
-                {loadError}
+      <section className="relative overflow-hidden md:bg-ink md:text-white">
+        {!user && !loadingUser && (
+          <div className="relative aspect-[16/11] w-full md:hidden">
+            <Image
+              src="/images/topup-photo.jpg"
+              alt="Fotografer memotret pengendara di jalan kebun teh"
+              fill
+              sizes="100vw"
+              loading="eager"
+              className="object-cover"
+            />
+          </div>
+        )}
+        <div className="absolute inset-y-0 right-0 hidden w-[60%] md:block">
+          <Image
+            src="/images/topup-banner.jpg"
+            alt=""
+            fill
+            sizes="60vw"
+            loading="eager"
+            className="object-cover object-right"
+          />
+        </div>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 hidden bg-[linear-gradient(90deg,#081E36_0%,#081E36_40%,rgba(8,30,54,0.55)_58%,rgba(8,30,54,0.05)_85%)] md:block"
+        />
+        <div className="relative mx-auto max-w-[1200px] px-4 pb-2 pt-6 sm:px-[5%] md:py-14">
+          <h1 className="text-[2.1rem] font-extrabold leading-[1.02] tracking-[-0.04em] sm:text-[3.6rem]">
+            Top up kredit <em className="font-serif font-semibold tracking-[-0.02em]">foto</em> AI
+          </h1>
+          <p className="mt-2 text-lg text-ink md:text-xl md:text-white/90">
+            Khusus fotografer Watermark Pro
+          </p>
+        </div>
+      </section>
+
+      <div className="mx-auto mt-6 max-w-[1200px] px-4 sm:px-[5%] md:mt-10">
+        {guideOpen && (
+          <div className="mb-8 max-w-xl">
+            <TopUpGuide onClose={() => setGuideOpen(false)} />
+          </div>
+        )}
+
+        {loadingUser ? (
+          <div role="status" className="max-w-md space-y-4">
+            <div className="h-[104px] animate-pulse rounded-2xl bg-ink/10" />
+            <p className="text-base font-semibold text-muted">Memeriksa akun…</p>
+          </div>
+        ) : !user ? (
+          <div className="max-w-md">
+            <p className="text-lg text-ink">
+              Masuk dengan akun Google yang kamu pakai di Watermark Pro agar kredit masuk ke akun yang tepat.
+            </p>
+            <button
+              type="button"
+              onClick={login}
+              className="mt-6 flex min-h-14 w-full items-center justify-center gap-4 rounded-[10px] border-[1.5px] border-ink bg-white px-5 text-lg font-bold text-ink transition-colors hover:bg-paper"
+            >
+              <GoogleIcon className="h-7 w-7" />
+              Masuk dengan Google
+            </button>
+            <div className="mt-8 flex items-center gap-4 border-t border-line pt-6">
+              <ApertureIcon className="h-11 w-11 shrink-0 text-ink" />
+              <p className="text-base text-ink">1 kredit untuk setiap foto yang berhasil dikenali AI.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              className="mx-auto mt-6 block min-h-11 rounded-md px-2 text-base font-bold text-ink underline decoration-2 underline-offset-4"
+            >
+              Lihat cara top up
+            </button>
+          </div>
+        ) : stage.kind === "choose" ? (
+          <>
+            {loadError ? (
+              <div role="alert" className="max-w-md">
+                {accountRow}
+                <p className="mt-4 text-xl font-extrabold text-ink">Paket belum bisa dimuat.</p>
+                <p className="mt-1 text-[15px] text-muted">{loadError}</p>
                 <button
                   type="button"
                   onClick={() => {
                     setLoadError(null);
                     setReloadKey((k) => k + 1);
                   }}
-                  className={`${GHOST} mt-3 block w-full`}>
+                  className="mt-5 inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
+                >
                   Coba lagi
                 </button>
               </div>
-            )}
-
-            {account && !account.registered && (
-              <div className={`${CARD} text-sm text-[#FCD34D]`}>
-                {account.message ??
-                  "Gmail ini belum terdaftar sebagai fotografer. Masuk dengan Gmail yang sama seperti di aplikasi Watermark Pro."}
+            ) : !account || !catalog ? (
+              <div role="status" className="max-w-md space-y-4">
+                <div className="h-[104px] animate-pulse rounded-2xl bg-ink/10" />
+                <p className="text-base font-semibold text-muted">Memeriksa akun…</p>
               </div>
-            )}
-
-            {account?.registered && catalog && stage.kind === "choose" && (
-              <div className={CARD}>
-                {!canOrder ? (
-                  <p className="text-center text-sm text-[#AAA1B8]">Top up belum dibuka. Coba lagi nanti.</p>
-                ) : (
-                  <>
-                    {account.mode === "sandbox" && (
-                      <p className="mb-3 rounded-lg bg-[#FCD34D]/15 px-3 py-2 text-xs text-[#FCD34D]">
-                        Mode uji coba (Sandbox): pembayaran tidak sungguhan.
-                      </p>
-                    )}
-                    {account.mode === "manual" && (
-                      <p className="mb-3 rounded-lg bg-[#7B4FE0]/15 px-3 py-2 text-xs text-[#D9CBFF]">
-                        Bayar lewat QRIS (nominal terisi otomatis), selesaikan dalam 5 menit, lalu kirim nota ke
-                        WhatsApp admin. Kredit masuk setelah admin mengecek pembayaran.
-                      </p>
-                    )}
-                    <div className="text-sm font-bold">Pilih paket</div>
-                    <div className="mt-3 grid grid-cols-2 gap-2">
-                      {catalog.packages.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSelected(p.id)}
-                          className={`rounded-xl border p-3 text-left transition ${
-                            selected === p.id
-                              ? "border-[#7B4FE0] bg-[#7B4FE0]/20"
-                              : "border-[#302A3A] hover:border-[#7B4FE0]/60"
-                          }`}
-                        >
-                          <div className="text-sm font-bold">{p.label || photos(p.credits)}</div>
-                          <div className="text-xs text-[#AAA1B8]">{photos(p.credits)}</div>
-                          <div className="mt-1 text-sm font-bold text-[#D9CBFF]">{rupiah(p.price_idr)}</div>
-                        </button>
-                      ))}
-                    </div>
-
-                    {catalog.custom && (
-                      <div
-                        className={`mt-3 rounded-xl border p-3 ${
-                          selected === "custom" ? "border-[#7B4FE0] bg-[#7B4FE0]/10" : "border-[#302A3A]"
-                        }`}
-                      >
-                        <button type="button" onClick={() => setSelected("custom")} className="w-full text-left">
-                          <div className="text-sm font-bold">Isi sendiri</div>
-                          <div className="text-xs text-[#AAA1B8]">
-                            {pricePerPhotoText(catalog.custom)} per foto · min {rupiah(catalog.custom.minIdr)}
-                          </div>
-                        </button>
-                        {selected === "custom" && (
-                          <div className="mt-3">
-                            <div className="flex gap-2">
-                              {(["idr", "photos"] as const).map((by) => (
-                                <button
-                                  key={by}
-                                  type="button"
-                                  onClick={() => setCustomBy(by)}
-                                  className={`flex-1 rounded-lg px-3 py-2 text-xs font-bold ${
-                                    customBy === by ? "bg-[#7B4FE0] text-white" : "bg-[#23143D] text-[#AAA1B8]"
-                                  }`}
-                                >
-                                  {by === "idr" ? "Nominal Rupiah" : "Jumlah foto"}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              inputMode="numeric"
-                              value={customValue}
-                              onChange={(e) => setCustomValue(e.target.value.replace(/\D/g, "").slice(0, 9))}
-                              placeholder={customBy === "idr" ? "mis. 50000" : "mis. 10000"}
-                              className="mt-2 w-full rounded-lg border border-[#302A3A] bg-[#100E17] px-3 py-2 text-sm outline-none focus:border-[#7B4FE0]"
-                            />
-                            {customValue && customQuote && (
-                              <div
-                                className={`mt-2 text-xs ${customQuote.ok ? "text-[#4ADE80]" : "text-[#FCA5A5]"}`}
-                              >
-                                {customQuote.ok
-                                  ? `Bayar ${rupiah(customQuote.amount)} → dapat ${photos(customQuote.credits)}`
-                                  : customQuote.reason}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {actionError && <p className="mt-3 text-sm text-[#FCA5A5]">{actionError}</p>}
-
-                    <button
-                      type="button"
-                      onClick={pay}
-                      disabled={busy || !selected || (selected === "custom" && !customQuote?.ok)}
-                      className={`${BUTTON} mt-4`}
-                    >
-                      {busy ? "Membuat kode QRIS..." : "Bayar pakai QRIS"}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {stage.kind === "paying" && (
-              <div className={`${CARD} text-center`}>
-                <div className="text-sm text-[#AAA1B8]">Scan pakai e-wallet / m-banking</div>
-                <div className="mt-1 text-2xl font-bold">{rupiah(stage.order.amount)}</div>
-                <div className="text-xs text-[#AAA1B8]">untuk {photos(stage.order.credits)}</div>
-                {qrSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={qrSrc} alt="Kode QRIS pembayaran" className="mx-auto mt-4 w-64 rounded-xl bg-white p-2" />
-                ) : stage.order.qrString ? (
-                  <p className="mt-4 text-sm text-[#AAA1B8]">Menyiapkan kode QR...</p>
-                ) : (
-                  <p className="mt-4 text-sm text-[#FCA5A5]">Gambar QR tidak tersedia. Coba buat lagi.</p>
-                )}
-                {stage.order.manual ? (
-                  <>
-                    <div
-                      className={`mt-3 rounded-lg px-3 py-2 text-sm font-bold ${
-                        secondsLeft <= 60 ? "bg-[#DC2626]/15 text-[#FCA5A5]" : "bg-[#7B4FE0]/15 text-[#D9CBFF]"
-                      }`}
-                    >
-                      ⏳ Bayar dalam {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
-                      <div className="text-[11px] font-normal">Lewat dari itu pesanan batal otomatis.</div>
-                    </div>
-                    <p className="mt-2 text-xs text-[#AAA1B8]">
-                      Nominal sudah terisi otomatis. Setelah bayar, kirim nota ke WhatsApp admin beserta bukti bayarnya.
-                      Kredit masuk setelah admin mengecek pembayaran.
-                    </p>
-                    {qrSrc && (
-                      <a href={qrSrc} download={`qris-${stage.order.amount}.png`} className={`${GHOST} mt-3 inline-block`}>
-                        Simpan gambar QR
-                      </a>
-                    )}
-                    <a
-                      href={whatsAppNotaLink(stage.order, user.email)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => setNotaSentFor(stage.order.orderId)}
-                      className="mt-3 block w-full rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white"
-                    >
-                      {notaSentFor === stage.order.orderId ? "✅ Nota terkirim · kirim lagi" : "Sudah bayar? Kirim nota ke WhatsApp"}
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    <div className="mt-3 text-xs text-[#AAA1B8]">
-                      Berlaku {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")} lagi · halaman
-                      ini otomatis berubah setelah pembayaran berhasil.
-                    </div>
-                    <p className="mt-2 text-[11px] text-[#AAA1B8]">
-                      Di HP yang sama? Tekan lama gambar QR untuk menyimpannya, lalu buka di aplikasi e-wallet.
-                    </p>
-                  </>
-                )}
-                {stage.order.manual ? (
-                  <button
-                    type="button"
-                    disabled={cancelling}
-                    onClick={() => cancelPaying(stage.order.orderId)}
-                    className={`${GHOST} mt-4 disabled:opacity-50`}
-                  >
-                    {cancelling ? "Membatalkan..." : "Batalkan pesanan"}
-                  </button>
-                ) : (
-                  <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${GHOST} mt-4`}>
-                    Batal / pilih ulang
-                  </button>
-                )}
-              </div>
-            )}
-
-            {stage.kind === "paid" && (
-              <div className={`${CARD} text-center`}>
-                <div className="text-4xl">✅</div>
-                <div className="mt-2 text-lg font-bold">Pembayaran berhasil!</div>
-                <div className="mt-1 text-sm text-[#D9CBFF]">+{photos(stage.credits)} masuk ke akunmu.</div>
-                {stage.balance !== null && (
-                  <div className="mt-1 text-xs text-[#AAA1B8]">Sisa kredit sekarang: {photos(stage.balance)}</div>
-                )}
-                <p className="mt-3 text-xs text-[#AAA1B8]">
-                  Buka aplikasi Watermark Pro: saldo di kartu &quot;Sisa Kredit Foto AI&quot; ikut bertambah.
+            ) : !account.registered ? (
+              <div className="max-w-md">
+                {accountRow}
+                <p className="mt-3 text-xl font-extrabold text-ink">Akun ini belum terdaftar</p>
+                <p className="mt-1 text-[15px] text-ink">
+                  {account.message ??
+                    "Gmail ini belum terdaftar sebagai fotografer. Masuk dengan Gmail yang sama seperti di aplikasi Watermark Pro."}
                 </p>
-                <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${GHOST} mt-4`}>
-                  Top up lagi
+                <button
+                  type="button"
+                  onClick={switchAccount}
+                  className="mt-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] border-[1.5px] border-ink bg-white px-5 text-lg font-bold text-ink hover:bg-paper"
+                >
+                  <GoogleIcon className="h-6 w-6" />
+                  Ganti akun
                 </button>
               </div>
-            )}
-
-            {stage.kind === "ended" && (
-              <div className={`${CARD} text-center`}>
-                <p className="text-sm text-[#FCD34D]">{stage.message}</p>
-                {stage.order && (
-                  <a
-                    href={whatsAppNotaLink(stage.order, user?.email)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`${GHOST} mt-3 inline-block`}
-                  >
-                    Kirim nota ke WhatsApp
-                  </a>
-                )}
-                <button type="button" onClick={() => setStage({ kind: "choose" })} className={`${BUTTON} mt-4`}>
-                  Pilih lagi
-                </button>
+            ) : !canOrder ? (
+              <div className="max-w-md">
+                {balanceCard}
+                {accountRow}
+                <p className="mt-3 text-xl font-extrabold text-ink">Top up belum tersedia.</p>
+                <p className="mt-1 text-[15px] text-muted">Coba lagi nanti.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,1fr)_minmax(340px,420px)] md:items-start md:gap-12">
+                <aside className="md:sticky md:top-6 md:order-2 md:rounded-2xl md:border md:border-line md:bg-white md:p-3 md:shadow-[0_18px_44px_rgba(8,30,54,0.1)]">
+                  {balanceCard}
+                  <div className="md:px-3">{accountRow}</div>
+                  <div className="hidden md:block md:px-3 md:pb-3">{summaryAndPay}</div>
+                </aside>
+                <div className="md:order-1">{showCustom ? customForm : packageList}</div>
+                <div className="md:hidden">{summaryAndPay}</div>
               </div>
             )}
           </>
-        )}
+        ) : stage.kind === "paying" && !(notaSent && !showQrAgain) ? (
+          <div className="mx-auto max-w-md text-center">
+            <h2 className="text-[1.9rem] font-extrabold tracking-tight text-ink">Bayar pakai QRIS</h2>
+            <p className="mt-2 text-[2.8rem] font-extrabold leading-none tracking-[-0.03em] text-ink">
+              {rupiah(stage.order.amount)}
+            </p>
+            <p className="mt-1 text-xl text-ink">{photos(stage.order.credits)}</p>
+            <div className="mx-auto mt-5 w-fit rounded-2xl border border-line bg-white p-3">
+              {qrSrc ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={qrSrc} alt={`Kode QRIS pembayaran ${rupiah(stage.order.amount)}`} className="h-64 w-64" />
+              ) : stage.order.qrString ? (
+                <div role="status" className="flex h-64 w-64 items-center justify-center text-base text-muted">
+                  Menyiapkan QRIS…
+                </div>
+              ) : (
+                <div className="flex h-64 w-64 items-center justify-center px-6 text-base text-danger">
+                  Gambar QR tidak tersedia. Batalkan lalu buat lagi.
+                </div>
+              )}
+            </div>
+            <p
+              className={`mt-4 flex items-center justify-center gap-2 text-lg ${secondsLeft <= 60 ? "text-danger" : "text-ink"}`}
+              role="timer"
+            >
+              <ClockIcon className="h-6 w-6" />
+              {stage.order.manual ? "Bayar dalam" : "Berlaku"} <b className="font-extrabold">{countdown}</b>
+            </p>
+            {qrSrc && (
+              <a
+                href={qrSrc}
+                download={`qris-${stage.order.amount}.png`}
+                className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4"
+              >
+                <DownloadIcon className="h-5 w-5" />
+                Simpan gambar QR
+              </a>
+            )}
+            {statusCheckFailed && (
+              <p role="alert" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-left text-[15px] font-medium text-amber-900">
+                Kami belum bisa mengecek pembayaran. Jika sudah bayar, jangan bayar lagi.
+              </p>
+            )}
+            <div className="mt-5 border-t border-line pt-5 text-left">
+              {stage.order.manual ? (
+                <>
+                  <p className="text-[15px] text-ink">
+                    Setelah bayar, kirim nota dan bukti pembayaran ke admin. Kredit masuk setelah admin memeriksanya.
+                    Lewat {countdown}, pesanan batal otomatis.
+                  </p>
+                  <a
+                    href={whatsAppNotaLink(stage.order, user.email)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setNotaSentFor(stage.order.orderId);
+                      setShowQrAgain(false);
+                    }}
+                    className="mt-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] bg-accent px-5 text-lg font-bold text-ink hover:bg-accent-strong"
+                  >
+                    <WhatsAppIcon className="h-7 w-7" />
+                    Kirim nota via WhatsApp
+                  </a>
+                </>
+              ) : (
+                <>
+                  <p className="text-[15px] text-ink">Halaman ini akan diperbarui setelah pembayaran dikonfirmasi.</p>
+                  <p className="mt-2 text-sm text-muted">
+                    Di HP yang sama? Tekan lama gambar QR untuk menyimpannya, lalu buka di aplikasi e-wallet.
+                  </p>
+                </>
+              )}
+            </div>
+            {stage.order.manual ? (
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => cancelPaying(stage.order.orderId)}
+                className="mt-3 min-h-11 rounded-md px-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4 disabled:opacity-50"
+              >
+                {cancelling ? "Membatalkan…" : "Batalkan pesanan"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStage({ kind: "choose" })}
+                className="mt-3 min-h-11 rounded-md px-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4"
+              >
+                Pilih paket lagi
+              </button>
+            )}
+          </div>
+        ) : (stage.kind === "paying" || stage.kind === "ended") && pendingOrder && notaSent ? (
+          <div className="mx-auto max-w-md text-center">
+            <ClockIcon className="mx-auto h-28 w-28 text-ink [&_path]:stroke-accent" strokeWidth={1.6} />
+            <h2 className="mt-4 text-[1.9rem] font-extrabold tracking-tight text-ink">Menunggu konfirmasi</h2>
+            <p className="mt-2 text-lg text-ink">
+              Sudah bayar? Pastikan nota dan bukti pembayaran sudah dikirim ke admin.
+            </p>
+            <dl className="mt-6 divide-y divide-line border-y border-line text-left">
+              <SummaryRow label="Akun" value={user.email ?? "-"} />
+              <SummaryRow label="Paket" value={photos(pendingOrder.credits)} />
+              <SummaryRow label="Total bayar" value={rupiah(pendingOrder.amount)} />
+            </dl>
+            <p className="mt-5 text-left text-[15px] text-ink">
+              Kredit masuk setelah admin memeriksa pembayaran. Jika sudah bayar, jangan bayar lagi.
+            </p>
+            <a
+              href={whatsAppNotaLink(pendingOrder, user.email)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-6 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] bg-accent px-5 text-lg font-bold text-ink hover:bg-accent-strong"
+            >
+              <WhatsAppIcon className="h-7 w-7" />
+              Buka WhatsApp admin
+            </a>
+            {stage.kind === "paying" && (
+              <button
+                type="button"
+                onClick={() => setShowQrAgain(true)}
+                className="mt-3 min-h-11 rounded-md px-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4"
+              >
+                Lihat QR lagi ({countdown})
+              </button>
+            )}
+            <Link
+              href="/"
+              className="mt-2 block min-h-11 py-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4"
+            >
+              Kembali ke Cari Foto
+            </Link>
+          </div>
+        ) : stage.kind === "paid" ? (
+          <div className="mx-auto max-w-md text-center">
+            <SuccessMark className="mx-auto h-32 w-32" />
+            <h2 className="mt-4 text-[1.9rem] font-extrabold tracking-tight text-ink">Kredit sudah masuk</h2>
+            <p className="mt-1 text-lg text-ink">Pembayaranmu sudah dikonfirmasi.</p>
+            <dl className="mt-6 divide-y divide-line border-y border-line text-left">
+              <SummaryRow label="Akun" value={user.email ?? "-"} />
+              <SummaryRow label="Kredit ditambahkan" value={`+${photos(stage.credits)}`} />
+              {typeof stage.amount === "number" && (
+                <SummaryRow label="Total bayar" value={rupiah(stage.amount)} />
+              )}
+              {stage.balance !== null && (
+                <SummaryRow label="Saldo sekarang" value={photos(stage.balance)} strong />
+              )}
+            </dl>
+            <p className="mt-5 text-[15px] text-ink">
+              {stage.balance !== null
+                ? "Cek saldo di aplikasi Watermark Pro."
+                : "Saldo terbaru ada di kartu Sisa Kredit Foto AI di aplikasi Watermark Pro."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setStage({ kind: "choose" })}
+              className="mt-6 flex min-h-14 w-full items-center justify-center rounded-[10px] bg-accent px-5 text-lg font-bold text-ink hover:bg-accent-strong"
+            >
+              Top up lagi
+            </button>
+            <Link
+              href="/"
+              className="mt-2 block min-h-11 py-2 text-base font-semibold text-ink underline decoration-2 underline-offset-4"
+            >
+              Kembali ke Cari Foto
+            </Link>
+          </div>
+        ) : stage.kind === "ended" ? (
+          <div className="mx-auto max-w-md text-center">
+            <h2 className="text-[1.9rem] font-extrabold tracking-tight text-ink">
+              {stage.order ? "QR ini sudah kedaluwarsa." : stage.message}
+            </h2>
+            {stage.order ? (
+              <>
+                <p className="mt-2 text-lg text-ink">
+                  Sudah terlanjur bayar? Jangan bayar lagi. Kirim nota dan bukti ke admin jika belum.
+                </p>
+                <a
+                  href={whatsAppNotaLink(stage.order, user.email)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setNotaSentFor(stage.order!.orderId)}
+                  className="mt-6 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] border-[1.5px] border-ink bg-white px-5 text-lg font-bold text-ink hover:bg-paper"
+                >
+                  <WhatsAppIcon className="h-7 w-7" />
+                  Kirim nota via WhatsApp
+                </a>
+              </>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setStage({ kind: "choose" })}
+              className="mt-3 flex min-h-14 w-full items-center justify-center rounded-[10px] bg-accent px-5 text-lg font-bold text-ink hover:bg-accent-strong"
+            >
+              Pilih paket lagi
+            </button>
+          </div>
+        ) : null}
       </div>
     </main>
+  );
+}
+
+function SummaryRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-3">
+      <dt className={strong ? "text-xl font-extrabold text-ink" : "text-base text-ink"}>{label}</dt>
+      <dd className={`min-w-0 truncate text-right ${strong ? "text-2xl font-extrabold text-ink" : "text-base font-semibold text-ink"}`}>
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+function RadioDot({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+        checked ? "bg-accent text-ink ring-2 ring-ink" : "border-[2.5px] border-ink"
+      }`}
+    >
+      {checked && <CheckIcon className="h-5 w-5" />}
+    </span>
+  );
+}
+
+/** Hiasan lensa kamera di kartu saldo (dekoratif). */
+function LensDecoration({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 200 200" aria-hidden="true" focusable="false" className={className}>
+      <defs>
+        <radialGradient id="lensGlass" cx="40%" cy="38%" r="65%">
+          <stop offset="0%" stopColor="#55DFFF" stopOpacity="0.9" />
+          <stop offset="35%" stopColor="#1F6FE0" stopOpacity="0.75" />
+          <stop offset="100%" stopColor="#081E36" stopOpacity="1" />
+        </radialGradient>
+      </defs>
+      <circle cx="100" cy="100" r="96" fill="#0F2C4D" />
+      <circle cx="100" cy="100" r="82" fill="#081E36" stroke="#1D4068" strokeWidth="6" />
+      <circle cx="100" cy="100" r="64" fill="#0B2540" stroke="#1D4068" strokeWidth="3" />
+      <circle cx="100" cy="100" r="46" fill="url(#lensGlass)" />
+      <path d="M78 74a34 34 0 0 1 30-12" stroke="#fff" strokeOpacity="0.7" strokeWidth="6" strokeLinecap="round" fill="none" />
+    </svg>
+  );
+}
+
+/** Tanda sukses: bilah aperture navy dengan centang cyan. */
+function SuccessMark({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false" className={className}>
+      <circle cx="60" cy="60" r="56" fill="#081E36" />
+      <g stroke="#FAF9F5" strokeWidth="3" strokeLinecap="round" opacity="0.9">
+        <path d="M70 8 48 50M108 44H62M98 96 74 56M50 112l22-42M12 76h46M22 24l24 40" />
+      </g>
+      <circle cx="60" cy="60" r="27" fill="#55DFFF" />
+      <path d="m47 61 9 9 18-19" fill="none" stroke="#081E36" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }

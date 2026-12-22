@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import BottomNav from "@/components/BottomNav";
+import SiteHeader from "@/components/SiteHeader";
 import HomeClient from "@/components/HomeClient";
 import { fetchSessionsServer } from "@/lib/supabase-server";
+import { getAvatarsByHandle } from "@/lib/photographer-data";
 import type { Metadata } from "next";
 
 // Canonical only for the home page; set in the root layout it made every
@@ -11,30 +13,43 @@ export const metadata: Metadata = {
 };
 
 async function HomeSessionsLoader() {
-  const { sessions, error } = await fetchSessionsServer();
-  return <HomeClient initialSessions={sessions} initialError={error} />;
+  const [{ sessions, error }, avatarsByHandle] = await Promise.all([
+    fetchSessionsServer(),
+    getAvatarsByHandle(),
+  ]);
+  return (
+    <HomeClient
+      initialSessions={sessions}
+      initialError={error}
+      avatarsByHandle={avatarsByHandle}
+    />
+  );
 }
 
 function HomeLoadingFallback() {
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-6 pb-28 text-white sm:px-8 lg:px-12">
-      <div className="flex min-h-screen w-full flex-col">
-        <header className="flex items-center justify-between border-b border-[#302A3A] pb-4">
-          <div>
-            <p className="text-2xl font-bold text-[#7B4FE0] sm:text-3xl">
-              CariFoto
-            </p>
-            <p className="text-xs font-normal text-[#AAA1B8] sm:text-sm">
-              Cari foto motoran sunmori &amp; satmori kamu
-            </p>
-          </div>
-        </header>
-
-        <div className="my-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
-          Memuat daftar sesi hunting...
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink">
+      <section className="bg-ink text-white">
+        <SiteHeader variant="overlay" active="home" />
+        <div className="mx-auto max-w-[1400px] px-4 pb-24 pt-8 sm:px-[5%] sm:pt-12 md:pb-32 md:pt-16">
+          <h1 className="max-w-[12ch] text-[3.1rem] font-extrabold leading-[0.95] tracking-[-0.045em] sm:text-[4.5rem] lg:text-[5.75rem]">
+            Tadi <em className="font-serif font-semibold tracking-[-0.02em]">riding</em>
+            <br />
+            di mana?
+          </h1>
+          <p className="mt-4 max-w-md text-base font-medium text-white/90 sm:text-lg">
+            Pilih lokasi dan tanggal untuk menemukan fotomu.
+          </p>
+        </div>
+      </section>
+      <div
+        role="status"
+        className="mx-auto -mt-14 max-w-[1400px] px-4 sm:px-[5%] md:-mt-16"
+      >
+        <div className="rounded-2xl border border-line bg-white px-6 py-7 text-center text-base font-semibold text-muted shadow-[0_18px_44px_rgba(8,30,54,0.16)]">
+          Memuat daftar sesi…
         </div>
       </div>
-
       <BottomNav active="home" />
     </main>
   );

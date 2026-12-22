@@ -45,6 +45,8 @@ interface LiveChatWidgetProps {
   sessions: Session[];
   activeSessionId?: number | null;
   hasBottomNav?: boolean;
+  /** Halaman sesi dengan bilah pesan di bawah: tombol chat naik di atasnya. */
+  aboveActionBar?: boolean;
   externalOpenSignal?: LiveChatOpenSignal | null;
 }
 
@@ -171,6 +173,7 @@ export default function LiveChatWidget({
   sessions,
   activeSessionId = null,
   hasBottomNav = false,
+  aboveActionBar = false,
   externalOpenSignal = null,
 }: LiveChatWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -1028,9 +1031,12 @@ export default function LiveChatWidget({
     }
   }
 
-  const positionClass = hasBottomNav
-    ? "bottom-20 right-4 sm:bottom-6 sm:right-6"
-    : "bottom-4 right-4 sm:bottom-6 sm:right-6";
+  // Bottom nav hanya ada di HP (di bawah md); bilah pesan sesi ~140px di HP, ~84px di layar lebar.
+  const positionClass = aboveActionBar
+    ? "bottom-[calc(9.5rem+env(safe-area-inset-bottom))] right-4 md:bottom-28 md:right-6"
+    : hasBottomNav
+      ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 md:bottom-6 md:right-6"
+      : "bottom-4 right-4 sm:bottom-6 sm:right-6";
 
   const activeIg = effectiveSession?.instagram_link?.replace(/^@/, "").trim();
   const activeHeaderTitle =
@@ -1067,7 +1073,9 @@ export default function LiveChatWidget({
   const showSessionPicker =
     viewMode === "inbox" && (isPickingNewChat || threadSummaries.length === 0);
 
-  const popupMaxHeightClass = hasBottomNav
+  const popupMaxHeightClass = aboveActionBar
+    ? "max-h-[calc(100dvh-16rem)] md:max-h-[min(70vh,560px)]"
+    : hasBottomNav
     ? "max-h-[calc(100dvh-10.5rem)] sm:max-h-[min(78vh,620px)]"
     : "max-h-[calc(100dvh-6.5rem)] sm:max-h-[min(78vh,620px)]";
 
@@ -1076,7 +1084,7 @@ export default function LiveChatWidget({
       {shouldRenderPanel && (
         <div
           aria-hidden={!isPanelVisible}
-          className={`absolute bottom-full right-0 mb-3 flex ${popupMaxHeightClass} w-[calc(100vw-2rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#15121E]/95 text-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl will-change-[opacity,transform] motion-reduce:transition-none sm:w-[390px] ${
+          className={`absolute bottom-full right-0 mb-3 flex ${popupMaxHeightClass} w-[calc(100vw-2rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl border border-white/10 bg-ink/95 text-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl will-change-[opacity,transform] motion-reduce:transition-none sm:w-[390px] ${
             isPanelVisible
               ? "pointer-events-auto translate-y-0 scale-100 opacity-100 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               : "pointer-events-none translate-y-3 scale-[0.94] opacity-0 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.4,0,1,1)]"
@@ -1110,7 +1118,7 @@ export default function LiveChatWidget({
                     />
                   </svg>
                   {otherUnreadCount > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-extrabold text-[#100E17]">
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-extrabold text-ink">
                       {otherUnreadCount}
                     </span>
                   )}
@@ -1148,7 +1156,7 @@ export default function LiveChatWidget({
               ) : null}
 
               {viewMode === "chat" && (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#7B4FE0]/25 text-xs font-bold text-[#D9CBFF]">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent/25 text-xs font-bold text-accent">
                   {getInitials(activeHeaderTitle)}
                 </div>
               )}
@@ -1216,7 +1224,7 @@ export default function LiveChatWidget({
                       setSessionSearchQuery("");
                     }}
                     title="Chat fotografer lain"
-                    className="flex h-8 items-center gap-1 rounded-full bg-[#7B4FE0]/20 px-2.5 text-[11px] font-semibold text-[#D9CBFF] transition hover:bg-[#7B4FE0] hover:text-white"
+                    className="flex h-8 items-center gap-1 rounded-full bg-accent/20 px-2.5 text-[11px] font-semibold text-accent transition hover:bg-accent hover:text-ink"
                   >
                     <svg
                       viewBox="0 0 24 24"
@@ -1276,11 +1284,11 @@ export default function LiveChatWidget({
                 onBlur={() => saveStoredRiderName(riderName)}
                 placeholder="Nama Anda / Plat Motor..."
                 maxLength={50}
-                className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#100E17] px-3 py-1.5 text-xs text-white outline-none placeholder:text-white/35 focus:border-[#7B4FE0]"
+                className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#061629] px-3 py-1.5 text-xs text-white outline-none placeholder:text-white/35 focus:border-accent"
               />
               <button
                 type="submit"
-                className="rounded-full bg-[#7B4FE0] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#683ec9]"
+                className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-ink hover:bg-accent-strong"
               >
                 Simpan
               </button>
@@ -1348,7 +1356,7 @@ export default function LiveChatWidget({
                             onClick={() => openSessionThread(item.id)}
                             className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/[0.05] active:bg-white/[0.08]"
                           >
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-xs font-bold text-[#D9CBFF]">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-xs font-bold text-accent">
                               {getInitials(displayTitle)}
                             </div>
                             <div className="min-w-0 flex-1">
@@ -1410,10 +1418,10 @@ export default function LiveChatWidget({
                           onClick={() => openSessionThread(thread.sessionId)}
                           className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-white/[0.05] active:bg-white/[0.08]"
                         >
-                          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#7B4FE0]/25 text-xs font-bold text-[#E5DAFF]">
+                          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent/25 text-xs font-bold text-accent">
                             {getInitials(thread.photographerLabel)}
                             {hasUnread && (
-                              <span className="absolute right-0 top-0 h-3 w-3 rounded-full border-2 border-[#15121E] bg-emerald-400" />
+                              <span className="absolute right-0 top-0 h-3 w-3 rounded-full border-2 border-ink bg-emerald-400" />
                             )}
                           </div>
 
@@ -1463,7 +1471,7 @@ export default function LiveChatWidget({
                                 </p>
                               </div>
                               {hasUnread ? (
-                                <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-bold text-[#100E17]">
+                                <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-bold text-ink">
                                   {thread.unreadCount}
                                 </span>
                               ) : !isLastFromPhotographer ? (
@@ -1535,7 +1543,7 @@ export default function LiveChatWidget({
                   </p>
                 ) : threadMessages.length === 0 ? (
                   <div className="flex h-full min-h-[190px] flex-col items-center justify-center px-4 text-center">
-                    <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-[#7B4FE0]/20 text-sm font-bold text-[#D9CBFF]">
+                    <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-accent/20 text-sm font-bold text-accent">
                       {getInitials(activeHeaderTitle)}
                     </div>
                     <p className="text-xs font-semibold text-white">
@@ -1576,12 +1584,12 @@ export default function LiveChatWidget({
                         <div
                           className={`max-w-[84%] rounded-2xl px-3 py-2 text-[13px] leading-snug ${
                             isRider
-                              ? "rounded-br-sm bg-[#7B4FE0] text-white"
-                              : "rounded-bl-sm bg-[#231E31] text-white/95"
+                              ? "rounded-br-sm bg-accent text-ink"
+                              : "rounded-bl-sm bg-ink-2 text-white/95"
                           }`}
                         >
                           {!isRider && (
-                            <p className="mb-1 text-[10px] font-semibold text-[#C8B5FF]">
+                            <p className="mb-1 text-[10px] font-semibold text-accent">
                               {msg.sender_name || activeHeaderTitle}
                             </p>
                           )}
@@ -1624,8 +1632,8 @@ export default function LiveChatWidget({
                                   disabled={downloadingAttachmentKey === msgKey}
                                   className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition disabled:opacity-60 ${
                                     isRider
-                                      ? "bg-white text-[#5B2EC4] hover:bg-white/90"
-                                      : "bg-[#7B4FE0] text-white hover:bg-[#683ec9]"
+                                      ? "bg-white text-ink hover:bg-white/90"
+                                      : "bg-accent text-ink hover:bg-accent-strong"
                                   }`}
                                 >
                                   {downloadingAttachmentKey === msgKey ? (
@@ -1696,7 +1704,7 @@ export default function LiveChatWidget({
                                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
                                             isTargetCopied
                                               ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
-                                              : "border-white/15 bg-white/10 text-white hover:border-[#7B4FE0] hover:bg-[#7B4FE0]/25"
+                                              : "border-white/15 bg-white/10 text-white hover:border-accent hover:bg-accent/25"
                                           }`}
                                         >
                                           {isTargetCopied ? (
@@ -1934,7 +1942,7 @@ export default function LiveChatWidget({
                     }
                   }}
                   placeholder="Tulis pesan..."
-                  className={`min-w-0 flex-1 resize-none rounded-2xl border border-white/10 bg-[#201B2D] px-3.5 py-2 text-xs leading-relaxed text-white outline-none placeholder:text-white/40 focus:border-[#7B4FE0] ${SCROLLBAR_CLASS}`}
+                  className={`min-w-0 flex-1 resize-none rounded-2xl border border-white/10 bg-ink-2 px-3.5 py-2 text-xs leading-relaxed text-white outline-none placeholder:text-white/40 focus:border-accent ${SCROLLBAR_CLASS}`}
                 />
                 <button
                   type="submit"
@@ -1943,7 +1951,7 @@ export default function LiveChatWidget({
                     (!draftText.trim() && !attachedPhotoUrl && !pendingImageFile)
                   }
                   aria-label="Kirim pesan"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#7B4FE0] text-white shadow-md shadow-[#7B4FE0]/30 transition hover:bg-[#683ec9] active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-ink transition hover:bg-accent-strong active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {isSending ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -1965,13 +1973,13 @@ export default function LiveChatWidget({
 
       {/* Floating Notification Toast when closed */}
       {shouldShowFloatingAlert && latestUnreadThread && (
-        <div className="chat-toast-enter mb-2.5 ml-auto flex max-w-[270px] items-center gap-2.5 rounded-2xl border border-white/15 bg-[#191525]/95 p-2.5 text-white shadow-2xl backdrop-blur-md">
+        <div className="chat-toast-enter mb-2.5 ml-auto flex max-w-[270px] items-center gap-2.5 rounded-2xl border border-white/15 bg-ink/95 p-2.5 text-white shadow-2xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => openSessionThread(latestUnreadThread.sessionId)}
             className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-[11px] font-bold text-[#100E17]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-[11px] font-bold text-ink">
               {getInitials(latestUnreadThread.photographerLabel)}
             </div>
             <div className="min-w-0 flex-1">
@@ -1999,13 +2007,13 @@ export default function LiveChatWidget({
         type="button"
         onClick={handleToggleWidget}
         aria-expanded={isOpen}
-        className="ml-auto flex items-center gap-2 rounded-full bg-gradient-to-r from-[#7B4FE0] to-[#683EC9] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_10px_28px_rgba(123,79,224,0.45)] transition-all duration-200 ease-out hover:brightness-110 active:scale-95 motion-reduce:transition-none sm:text-sm"
+        className="on-dark ml-auto flex min-h-12 items-center gap-2.5 rounded-full border border-white/15 bg-ink px-5 text-base font-bold text-white shadow-[0_12px_30px_rgba(8,30,54,0.35)] transition-colors duration-200 ease-out hover:bg-ink-2 active:scale-95 motion-reduce:transition-none"
       >
-        <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+        <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
           <svg
             viewBox="0 0 24 24"
             fill="currentColor"
-            className={`absolute inset-0 h-4 w-4 transition-all duration-200 ease-out motion-reduce:transition-none ${
+            className={`absolute inset-0 h-6 w-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
               isOpen
                 ? "-rotate-12 scale-50 opacity-0"
                 : "rotate-0 scale-100 opacity-100"
@@ -2022,7 +2030,7 @@ export default function LiveChatWidget({
             fill="none"
             stroke="currentColor"
             strokeWidth={2.5}
-            className={`absolute inset-0 h-4 w-4 transition-all duration-200 ease-out motion-reduce:transition-none ${
+            className={`absolute inset-0 h-6 w-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
               isOpen
                 ? "rotate-0 scale-100 opacity-100"
                 : "rotate-45 scale-50 opacity-0"
@@ -2037,7 +2045,7 @@ export default function LiveChatWidget({
         </span>
         <span>Live Chat</span>
         {totalUnreadCount > 0 && (
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-extrabold text-[#100E17]">
+          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-400 px-1.5 text-[10px] font-extrabold text-ink">
             {totalUnreadCount}
           </span>
         )}
@@ -2051,7 +2059,7 @@ export default function LiveChatWidget({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="chat-modal-enter w-full max-w-lg space-y-3 rounded-3xl border border-white/10 bg-[#181520] p-4 text-white shadow-2xl"
+            className="chat-modal-enter w-full max-w-lg space-y-3 rounded-3xl border border-white/10 bg-ink p-4 text-white shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -2094,7 +2102,7 @@ export default function LiveChatWidget({
                 downloadingAttachmentKey ===
                 `modal-${previewAttachment.previewUrl}`
               }
-              className="block w-full rounded-full bg-[#7B4FE0] py-3 text-sm font-semibold text-white shadow-lg shadow-[#7B4FE0]/30 transition hover:bg-[#683ec9] active:scale-[0.99] disabled:opacity-65"
+              className="block w-full rounded-full bg-accent py-3 text-sm font-semibold text-ink transition hover:bg-accent-strong active:scale-[0.99] disabled:opacity-65"
             >
               {downloadingAttachmentKey ===
               `modal-${previewAttachment.previewUrl}`

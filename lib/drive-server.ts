@@ -83,3 +83,76 @@ async function getCachedFolderStats(folderId: string): Promise<DriveFolderStats 
 
   return { photoCount, firstImageId };
 }
+
+/** Names of the subfolders directly inside a session folder (hour folders), one list call. */
+export async function listDriveSubfolderNames(folderUrlOrId?: string | null): Promise<string[] | null> {
+  const folderId = extractFolderId(folderUrlOrId);
+  const apiKey =
+    process.env.GOOGLE_DRIVE_API_KEY || process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY;
+  if (!folderId || !apiKey) return null;
+  try {
+    const params = new URLSearchParams({
+      q: `'${folderId}' in parents and trashed=false and mimeType='${FOLDER_MIME}'`,
+      fields: "files(name)",
+      pageSize: "200",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+      key: apiKey,
+    });
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { files?: Array<{ name?: string }> };
+    return (data.files ?? []).map((file) => file.name ?? "").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+interface DriveNamedListResponse {
+  files?: Array<{ id: string; name?: string; mimeType: string }>;
+}
+
+/**
+ * One photo to use as a small session cover, straight from Drive, for sessions with no
+ * AI-tagged photos. Walks down the first folder at each level (the "Video" folder is skipped)
+ * until a photo turns up: session → hour folder ("07.00 - 08.00") → part folder ("part 1").
+ * At most four list calls. Not cached here: the caller caches the result per session.
+ */
+export async function findDriveFolderCover(folderUrlOrId?: string | null): Promise<string | null> {
+  const folderId = extractFolderId(folderUrlOrId);
+  const apiKey =
+    process.env.GOOGLE_DRIVE_API_KEY || process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY;
+  if (!folderId || !apiKey) return null;
+
+  async function list(parent: string) {
+    const params = new URLSearchParams({
+      q: `'${parent}' in parents and trashed=false and (mimeType contains 'image/' or mimeType='${FOLDER_MIME}')`,
+      fields: "files(id,name,mimeType)",
+      pageSize: "100",
+      orderBy: "name",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+      key: apiKey!,
+    });
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`);
+    if (!res.ok) return [];
+    return ((await res.json()) as DriveNamedListResponse).files ?? [];
+  }
+
+  try {
+    let current = folderId;
+    for (let depth = 0; depth < 4; depth += 1) {
+      const files = await list(current);
+      const image = files.find((file) => file.mimeType.startsWith("image/"));
+      if (image) return image.id;
+      const next = files.find(
+        (file) => file.mimeType === FOLDER_MIME && (file.name ?? "").trim().toLowerCase() !== "video",
+      );
+      if (!next) return null;
+      current = next.id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

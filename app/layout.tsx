@@ -1,9 +1,24 @@
 import type { Metadata, Viewport } from 'next'
+import { Plus_Jakarta_Sans, Source_Serif_4 } from 'next/font/google'
 import { ADSENSE_CLIENT } from '@/lib/adsense'
 import './globals.css'
 import { CONTACT_EMAIL, CONTACT_PHONE, SITE_URL, SOCIAL_PROFILES } from '@/lib/site'
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 import Analytics from '@/components/Analytics'
+
+// Plus Jakarta Sans untuk semua teks; Source Serif 4 miring hanya untuk satu kata aksen di judul.
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  variable: '--font-jakarta',
+  display: 'swap',
+})
+const serif = Source_Serif_4({
+  subsets: ['latin'],
+  style: 'italic',
+  weight: '600',
+  variable: '--font-serif4',
+  display: 'swap',
+})
 
 const SITE_TITLE =
   'CariFotoku | Cari Foto Motoran Sunmori & Satmori Ciwidey, Lembang, Cijapati'
@@ -79,7 +94,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#100E17',
+  themeColor: '#081E36',
 }
 
 export const metadata: Metadata = {
@@ -146,8 +161,8 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="id" suppressHydrationWarning>
-      <body className="bg-[#100E17] text-white antialiased min-h-screen selection:bg-[#7B4FE0] selection:text-white" suppressHydrationWarning>
+    <html lang="id" className={`${jakarta.variable} ${serif.variable}`} suppressHydrationWarning>
+      <body className="min-h-screen bg-paper font-sans text-ink antialiased selection:bg-accent selection:text-ink" suppressHydrationWarning>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

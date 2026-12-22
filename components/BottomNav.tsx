@@ -1,42 +1,46 @@
 import Link from "next/link";
+import { BagIcon, SearchIcon, UserIcon } from "@/components/ui/Icons";
 
 interface BottomNavProps {
   active: "home" | "orders" | "profile";
 }
 
-const NAV_ITEMS: Array<{
-  key: BottomNavProps["active"];
-  href: string;
-  icon: string;
-  label: string;
-}> = [
-  { key: "home", href: "/", icon: "🏠", label: "Cari Foto" },
-  { key: "orders", href: "/orders", icon: "🛒", label: "Pesanan" },
-  { key: "profile", href: "/profile", icon: "👤", label: "Profil" },
-];
+const NAV_ITEMS = [
+  { key: "home", href: "/", Icon: SearchIcon, label: "Cari foto" },
+  { key: "orders", href: "/orders", Icon: BagIcon, label: "Pesanan" },
+  { key: "profile", href: "/profile", Icon: UserIcon, label: "Profil" },
+] as const;
 
+/** Navigasi bawah khusus HP; di layar lebar menu ada di SiteHeader. */
 export default function BottomNav({ active }: BottomNavProps) {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#302A3A] bg-[#23143D]/95 px-4 py-2 backdrop-blur-md">
-      <div className="mx-auto flex max-w-md items-center justify-around">
-        {NAV_ITEMS.map((item) => {
-          const isActive = active === item.key;
+    <nav
+      aria-label="Menu utama"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+    >
+      <ul className="mx-auto grid max-w-md grid-cols-3">
+        {NAV_ITEMS.map(({ key, href, Icon, label }) => {
+          const isActive = active === key;
           return (
-            <Link
-              key={item.key}
-              href={item.href}
-              className={
-                isActive
-                  ? "flex flex-col items-center gap-1 rounded-xl bg-[#7B4FE0] px-4 py-1.5 text-xs font-bold text-white shadow-lg shadow-[#7B4FE0]/30"
-                  : "flex flex-col items-center gap-1 rounded-xl px-4 py-1.5 text-xs font-bold text-[#9E8DBE] transition-all hover:text-white"
-              }
-            >
-              <span className="text-base">{item.icon}</span>
-              <span>{item.label}</span>
-            </Link>
+            <li key={key}>
+              <Link
+                href={href}
+                prefetch={false}
+                aria-current={isActive ? "page" : undefined}
+                className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[13px] font-semibold ${
+                  isActive ? "text-ink" : "text-muted hover:text-ink"
+                }`}
+              >
+                <Icon className="h-6 w-6" />
+                {label}
+                {isActive && (
+                  <span className="absolute inset-x-6 bottom-0 h-[3px] rounded-full bg-accent" />
+                )}
+              </Link>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </nav>
   );
 }

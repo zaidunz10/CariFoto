@@ -39,8 +39,8 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 function StudioLoadingFallback() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-      <div className="w-full max-w-sm rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8] sm:text-sm">
+    <main className="flex min-h-screen items-center justify-center bg-paper px-4 text-ink">
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-white p-6 text-center text-xs text-muted sm:text-sm">
         Memuat studio fotografer...
       </div>
     </main>

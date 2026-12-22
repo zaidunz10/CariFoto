@@ -1,27 +1,38 @@
 "use client";
 
 import { useState } from "react";
-import {
-  ALLOWED_VEHICLE_COLORS,
-  type ScannedVehicleJson,
-} from "@/lib/vehicle-scan";
+import type { ScannedVehicleJson } from "@/lib/vehicle-scan";
+import { ColorSelect } from "@/components/MotorSearch";
+import { SearchIcon } from "@/components/ui/Icons";
 
 // Search every photo by what the rider types (plate, model, colours) instead of uploading a
 // photo for the AI. The answer goes through the same matching and results as Scan Motor.
 export default function ManualPhotoSearch({
-  scopeLabel,
   onSearch,
+  disabledReason,
+  initial,
 }: {
-  /** Where the search looks, e.g. "Semua lokasi & tanggal" or "📍 Ciwidey". */
-  scopeLabel: string;
   onSearch: (criteria: ScannedVehicleJson) => void;
+  /** Tombol Cari dinonaktifkan dengan pesan ini, mis. saat lokasi & tanggal belum dipilih. */
+  disabledReason?: string;
+  /** Isian sebelumnya, supaya "Ubah ciri motor" membuka form yang sudah terisi. */
+  initial?: ScannedVehicleJson | null;
 }) {
-  const [plateArea, setPlateArea] = useState("");
-  const [plateNumber, setPlateNumber] = useState("");
-  const [plateSuffix, setPlateSuffix] = useState("");
-  const [bikeModel, setBikeModel] = useState("");
-  const [bikeColor, setBikeColor] = useState("");
-  const [jacketColor, setJacketColor] = useState("");
+  const initialPlate = (initial?.plate_number ?? "").split(/\s+/);
+  const [plateArea, setPlateArea] = useState(
+    /^[a-z]{1,2}$/i.test(initialPlate[0] ?? "") ? initialPlate[0] : "",
+  );
+  const [plateNumber, setPlateNumber] = useState(
+    initialPlate.find((part) => /^\d+$/.test(part)) ?? "",
+  );
+  const [plateSuffix, setPlateSuffix] = useState(
+    initialPlate.length > 2 && /^[a-z]{1,3}$/i.test(initialPlate[initialPlate.length - 1])
+      ? initialPlate[initialPlate.length - 1]
+      : "",
+  );
+  const [bikeModel, setBikeModel] = useState(initial?.bike_model ?? "");
+  const [bikeColor, setBikeColor] = useState(initial?.bike_color ?? "");
+  const [jacketColor, setJacketColor] = useState(initial?.jacket_color ?? "");
 
   const plate = [plateArea, plateNumber, plateSuffix]
     .map((part) => part.trim().toUpperCase())
@@ -33,7 +44,7 @@ export default function ManualPhotoSearch({
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!hasCriteria) return;
+    if (!hasCriteria || disabledReason) return;
     onSearch({
       plate_number: plate || null,
       bike_model: bikeModel.trim() || null,
@@ -52,115 +63,105 @@ export default function ManualPhotoSearch({
   }
 
   const inputClass =
-    "w-full rounded-xl border border-[#302A3A] bg-[#100E17] px-3 py-2.5 text-sm text-white placeholder:text-[#6F6680] focus:border-[#7B4FE0] focus:outline-none";
+    "min-h-12 w-full rounded-[10px] border-[1.5px] border-field bg-white px-3 py-2.5 text-lg font-semibold text-ink placeholder:font-medium placeholder:text-muted";
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="rounded-2xl border border-[#7B4FE0]/40 bg-[#100E17]/60 p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-bold text-white">🔎 Cari Foto Langsung</p>
-        <span className="rounded-full border border-[#302A3A] px-2.5 py-0.5 text-[11px] font-bold text-[#D9CBFF]">
-          {scopeLabel}
-        </span>
-      </div>
-      <p className="mt-1 text-xs text-[#AAA1B8]">
-        Isi yang kamu ingat saja, tidak harus semua. Foto yang paling cocok
-        muncul paling atas.
-      </p>
-
-      <label className="mt-3 block text-xs font-bold text-white">
-        Plat nomor
-      </label>
-      <div className="mt-1 grid grid-cols-[1fr_1.6fr_1.2fr] gap-2">
-        <input
-          value={plateArea}
-          onChange={(e) =>
-            setPlateArea(e.target.value.replace(/[^a-z]/gi, "").slice(0, 2))
-          }
-          placeholder="D"
-          aria-label="Kode wilayah plat"
-          className={`${inputClass} text-center uppercase`}
-        />
-        <input
-          value={plateNumber}
-          onChange={(e) =>
-            setPlateNumber(e.target.value.replace(/\D/g, "").slice(0, 4))
-          }
-          placeholder="1234"
-          inputMode="numeric"
-          aria-label="Nomor plat"
-          className={`${inputClass} text-center`}
-        />
-        <input
-          value={plateSuffix}
-          onChange={(e) =>
-            setPlateSuffix(e.target.value.replace(/[^a-z]/gi, "").slice(0, 3))
-          }
-          placeholder="ABC"
-          aria-label="Huruf belakang plat"
-          className={`${inputClass} text-center uppercase`}
-        />
+    <form onSubmit={handleSubmit} className="space-y-5">
+      <div>
+        <h3 className="text-[1.6rem] font-extrabold leading-tight tracking-tight text-ink">
+          Ciri motor kamu
+        </h3>
+        <p className="mt-1 text-base text-muted">Isi yang kamu ingat saja.</p>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className="block text-xs font-bold text-white">
-          Model motor
+      <fieldset>
+        <legend className="text-[15px] font-bold text-ink">Plat nomor</legend>
+        <div className="mt-1.5 grid grid-cols-[1fr_1.4fr_1.15fr] gap-2.5">
           <input
-            value={bikeModel}
-            onChange={(e) => setBikeModel(e.target.value)}
-            placeholder="misal NMAX, Vespa"
-            className={`${inputClass} mt-1 font-normal`}
+            value={plateArea}
+            onChange={(e) =>
+              setPlateArea(e.target.value.replace(/[^a-z]/gi, "").slice(0, 2))
+            }
+            placeholder="D"
+            aria-label="Kode wilayah plat"
+            autoCapitalize="characters"
+            className={`${inputClass} uppercase`}
           />
+          <input
+            value={plateNumber}
+            onChange={(e) =>
+              setPlateNumber(e.target.value.replace(/\D/g, "").slice(0, 4))
+            }
+            placeholder="1234"
+            inputMode="numeric"
+            aria-label="Nomor plat"
+            className={inputClass}
+          />
+          <input
+            value={plateSuffix}
+            onChange={(e) =>
+              setPlateSuffix(e.target.value.replace(/[^a-z]/gi, "").slice(0, 3))
+            }
+            placeholder="ABC"
+            aria-label="Huruf belakang plat"
+            autoCapitalize="characters"
+            className={`${inputClass} uppercase`}
+          />
+        </div>
+      </fieldset>
+
+      <div>
+        <label htmlFor="manual-model" className="block text-[15px] font-bold text-ink">
+          Model motor
         </label>
-        <label className="block text-xs font-bold text-white">
-          Warna motor
-          <select
-            value={bikeColor}
-            onChange={(e) => setBikeColor(e.target.value)}
-            className={`${inputClass} mt-1 font-normal`}
-          >
-            <option value="">Semua warna</option>
-            {ALLOWED_VEHICLE_COLORS.map((color) => (
-              <option key={color} value={color}>
-                {color}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-xs font-bold text-white">
-          Warna jaket
-          <select
-            value={jacketColor}
-            onChange={(e) => setJacketColor(e.target.value)}
-            className={`${inputClass} mt-1 font-normal`}
-          >
-            <option value="">Semua warna</option>
-            {ALLOWED_VEHICLE_COLORS.map((color) => (
-              <option key={color} value={color}>
-                {color}
-              </option>
-            ))}
-          </select>
-        </label>
+        <input
+          id="manual-model"
+          value={bikeModel}
+          onChange={(e) => setBikeModel(e.target.value)}
+          placeholder="Misalnya NMAX, Vespa"
+          className={`${inputClass} mt-1.5 border-ink/80`}
+        />
       </div>
 
-      <div className="mt-4 flex gap-2">
+      <ColorSelect
+        id="manual-warna-motor"
+        label="Warna motor"
+        value={bikeColor}
+        emptyLabel="Semua warna"
+        onChange={setBikeColor}
+      />
+      <ColorSelect
+        id="manual-warna-jaket"
+        label="Warna jaket"
+        value={jacketColor}
+        emptyLabel="Semua warna"
+        onChange={setJacketColor}
+      />
+
+      {disabledReason && (
+        <p className="rounded-xl bg-accent-soft px-4 py-3 text-[15px] font-medium text-ink">
+          {disabledReason}
+        </p>
+      )}
+
+      <div className="space-y-2">
         <button
           type="submit"
-          disabled={!hasCriteria}
-          className="flex-1 rounded-xl bg-[#7B4FE0] py-2.5 text-sm font-bold text-white shadow-lg shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9] disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={!hasCriteria || Boolean(disabledReason)}
+          className="flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] bg-accent px-5 text-lg font-bold text-ink transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
         >
-          🔎 Cari Foto Saya
+          <SearchIcon className="h-6 w-6" />
+          Cari foto
         </button>
-        <button
-          type="button"
-          onClick={handleReset}
-          className="rounded-xl border border-[#302A3A] px-4 text-xs font-bold text-[#AAA1B8] hover:border-[#7B4FE0] hover:text-white"
-        >
-          Reset
-        </button>
+        {hasCriteria && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="min-h-11 w-full rounded-[10px] text-base font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
+          >
+            Kosongkan isian
+          </button>
+        )}
       </div>
     </form>
   );

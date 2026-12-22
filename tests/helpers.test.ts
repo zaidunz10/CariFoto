@@ -1129,3 +1129,35 @@ test("pickAvatarUrl uses the newest session's account photo, resized", async () 
   assert.equal(pickAvatarUrl(sessions, avatars), "https://lh3.googleusercontent.com/a/abc=s256-c");
   assert.equal(pickAvatarUrl([{ id: 3, location: "A", photographer_id: null }], avatars), null);
 });
+
+test("shooting hours: parse hour folder names and pick the main cluster", async () => {
+  const { parseHourRangeFromName, mainHourCluster, formatHourRange, hourRangeFromTimes, hourRangesOverlap } =
+    await import("../lib/shooting-hours");
+  assert.deepEqual(parseHourRangeFromName("07.00 - 08.00"), { start: 420, end: 480 });
+  assert.deepEqual(parseHourRangeFromName("23.00-00.00"), { start: 1380, end: 1440 });
+  assert.deepEqual(parseHourRangeFromName("Jam 6-7"), { start: 360, end: 420 });
+  assert.equal(parseHourRangeFromName("Video"), null);
+  assert.equal(parseHourRangeFromName("edited"), null);
+
+  const folders = ["00.00 - 01.00", "06.00 - 07.00", "07.00 - 08.00", "08.00 - 09.00", "10.00 - 11.00"].map(
+    parseHourRangeFromName,
+  );
+  const main = mainHourCluster(folders);
+  assert.ok(main);
+  assert.equal(formatHourRange(main!), "06.00–11.00");
+  assert.equal(mainHourCluster([]), null);
+
+  assert.deepEqual(hourRangeFromTimes(6 * 60 + 41, 10 * 60 + 58), { start: 360, end: 660 });
+  assert.equal(hourRangesOverlap({ start: 360, end: 660 }, 600, 720), true);
+  assert.equal(hourRangesOverlap({ start: 360, end: 660 }, 660, 720), false);
+});
+
+test("shooting hours per photographer: most common session range wins", async () => {
+  const { mainHourCluster, formatHourRange } = await import("../lib/shooting-hours");
+  const sessions = [
+    { start: 720, end: 1440 },
+    { start: 420, end: 720 },
+    { start: 360, end: 660 },
+  ];
+  assert.equal(formatHourRange(mainHourCluster(sessions, -1)!), "06.00–12.00");
+});

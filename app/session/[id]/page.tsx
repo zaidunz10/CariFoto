@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import SessionDetailClient from "@/components/SessionDetailClient";
+import SiteHeader from "@/components/SiteHeader";
+import { ChevronLeftIcon } from "@/components/ui/Icons";
 import type { Metadata } from "next";
 import { cacheLife } from "next/cache";
 import {
@@ -58,9 +60,14 @@ export async function generateMetadata({
 
 function SessionLoadingFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-      <div className="w-full max-w-sm rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8] shadow-2xl sm:text-sm">
-        Memuat detail sesi...
+    <div className="min-h-screen bg-paper text-ink">
+      <SiteHeader active="home" className="hidden md:block" />
+      <div
+        role="status"
+        className="flex flex-col items-center gap-4 px-4 py-24 text-center"
+      >
+        <span className="h-10 w-10 animate-spin rounded-full border-[3px] border-ink border-t-transparent" />
+        <p className="text-base font-semibold text-muted">Memuat sesi…</p>
       </div>
     </div>
   );
@@ -85,20 +92,18 @@ async function SessionDetailLoader({
 
   if (error || !session) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-        <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#181520] p-6 text-center shadow-2xl">
-          <span className="mb-3 block text-4xl">⚠️</span>
-          <h1 className="text-base font-bold text-rose-200 sm:text-lg">
-            Gagal Memuat Detail Sesi
-          </h1>
-          <p className="mt-2 text-xs leading-relaxed text-[#AAA1B8] sm:text-sm">
+      <main className="min-h-screen bg-paper text-ink">
+        <SiteHeader active="home" />
+        <div className="mx-auto max-w-md px-4 py-20 text-center">
+          <h1 className="text-2xl font-extrabold tracking-tight">Sesi belum bisa dimuat.</h1>
+          <p className="mt-2 text-[15px] text-muted">
             {error || "Terjadi kendala saat mengambil data sesi dari server."}
           </p>
           <Link
             href="/"
-            className="mt-5 inline-block rounded-xl bg-[#7B4FE0] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#683ec9]"
+            className="mt-6 inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
           >
-            Kembali ke Beranda
+            Kembali ke Cari foto
           </Link>
         </div>
       </main>
@@ -126,59 +131,75 @@ async function SessionDetailLoader({
   const heading = `Foto ${session.location}${dateLabel ? `, ${dateLabel}` : ""}${handle ? ` oleh @${handle}` : ""}`;
   const description = `Lihat ${photoCount > 0 ? `${photoCount} ` : ""}foto hasil sesi motoran ${session.location}${dateLabel ? `, ${dateLabel}` : ""}${handle ? ` oleh @${handle}` : ""}. Cari fotomu lewat plat nomor, model motor, atau warna jaket, lalu tebus versi Full HD tanpa watermark langsung ke fotografernya.`;
 
-  return (
-    <main className="w-full bg-[#100E17] text-white">
-      <section className="mx-auto max-w-[1800px] px-3 pt-5 sm:px-6 lg:px-8">
-        <nav
-          aria-label="Breadcrumb"
-          className="mb-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[#AAA1B8] sm:text-xs"
-        >
-          <Link href="/" className="hover:text-white">
-            Beranda
-          </Link>
-          <span aria-hidden="true">/</span>
-          {locationHref ? (
-            <Link href={locationHref} className="hover:text-white">
-              {session.location}
+  const header = (
+    <div>
+      <Link
+        href={locationHref || "/"}
+        className="hidden min-h-11 items-center gap-2 rounded-md text-[17px] font-semibold text-ink hover:underline hover:decoration-2 hover:underline-offset-4 md:inline-flex"
+      >
+        <ChevronLeftIcon className="h-6 w-6" />
+        Semua sesi di {session.location}
+      </Link>
+      <h1 className="flex flex-wrap items-baseline gap-x-4 gap-y-1 md:mt-1">
+        <span className="sr-only">Foto </span>
+        <span className="text-[2.4rem] font-extrabold leading-none tracking-[-0.045em] text-ink sm:text-[3.4rem]">
+          {session.location}
+        </span>
+        {dateLabel && (
+          <span className="text-lg font-medium text-muted sm:text-2xl">
+            <span className="sr-only">, </span>
+            {dateLabel}
+          </span>
+        )}
+        {handle && <span className="sr-only"> oleh @{handle}</span>}
+      </h1>
+      <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-base text-muted">
+        {handle &&
+          (photographerHref ? (
+            <Link
+              href={photographerHref}
+              className="text-lg font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3"
+            >
+              @{handle}
             </Link>
           ) : (
-            <span>{session.location}</span>
-          )}
-        </nav>
+            <span className="text-lg font-bold text-ink">@{handle}</span>
+          ))}
+        {photoCount > 0 && <span>{photoCount} foto</span>}
+      </p>
+    </div>
+  );
 
-        <h1 className="text-lg font-extrabold leading-tight sm:text-2xl">
+  return (
+    <main className="w-full bg-paper text-ink">
+      <SiteHeader active="home" className="hidden md:block" />
+      <SessionDetailClient initialSession={session} header={header} />
+
+      {/* Teks sesi yang bisa dirayapi mesin pencari: unik per sesi, dengan tautan internal. */}
+      <section
+        aria-labelledby="tentang-sesi"
+        className="mx-auto w-full max-w-[1400px] border-t border-line px-4 pb-32 pt-8 sm:px-[5%] md:pb-16"
+      >
+        <h2 id="tentang-sesi" className="text-lg font-extrabold text-ink">
           {heading}
-        </h1>
-        <p className="mt-2 max-w-3xl text-xs leading-relaxed text-[#AAA1B8] sm:text-sm">
-          {description}
-        </p>
-
-        <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-bold sm:text-xs">
-          {photoCount > 0 && (
-            <span className="rounded-full border border-[#302A3A] bg-[#181520] px-3 py-1 text-[#D9CBFF]">
-              📸 {photoCount} foto
-            </span>
-          )}
+        </h2>
+        <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-muted">{description}</p>
+        <nav aria-label="Tautan sesi" className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[15px] font-bold">
+          <Link href="/" className="text-ink underline decoration-2 underline-offset-4">
+            Cari foto lain
+          </Link>
           {locationHref && (
-            <Link
-              href={locationHref}
-              className="rounded-full border border-[#7B4FE0]/40 bg-[#181520] px-3 py-1 text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white"
-            >
+            <Link href={locationHref} className="text-ink underline decoration-2 underline-offset-4">
               Semua sesi di {session.location}
             </Link>
           )}
           {photographerHref && handle && (
-            <Link
-              href={photographerHref}
-              className="rounded-full border border-[#7B4FE0]/40 bg-[#181520] px-3 py-1 text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white"
-            >
+            <Link href={photographerHref} className="text-ink underline decoration-2 underline-offset-4">
               Profil @{handle}
             </Link>
           )}
-        </div>
+        </nav>
       </section>
-
-      <SessionDetailClient initialSession={session} />
     </main>
   );
 }

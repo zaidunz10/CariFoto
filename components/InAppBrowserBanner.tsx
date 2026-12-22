@@ -71,16 +71,16 @@ export default function InAppBrowserBanner({
 
   return (
     <div
-      className={`rounded-xl border border-amber-500/45 bg-amber-950/50 px-3.5 py-2.5 text-xs shadow-md ${
+      className={`rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm shadow-md ${
         compact ? "mb-3" : "mb-4"
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="space-y-1 text-amber-100">
-          <p className="font-bold text-white">
+        <div className="space-y-1 text-amber-900">
+          <p className="font-bold text-ink">
             📱 Dibuka dari browser {info.appName || "aplikasi"}
           </p>
-          <p className="text-[11px] leading-relaxed text-amber-100/90">
+          <p className="text-sm leading-relaxed text-amber-900">
             {info.isAndroid
               ? "Browser Instagram sering memblokir unduhan file. Buka di Chrome agar foto langsung tersimpan ke Galeri."
               : "Browser Instagram iOS membatasi unduhan langsung. Ketuk ikon ⋯ di pojok kanan atas lalu pilih Buka di Browser (Safari), atau gunakan tombol Simpan/Share saat unduh."}
@@ -91,7 +91,7 @@ export default function InAppBrowserBanner({
           type="button"
           onClick={() => setDismissed(true)}
           aria-label="Tutup panduan browser"
-          className="shrink-0 p-1 text-amber-200/80 hover:text-white"
+          className="shrink-0 p-1 text-amber-900/80 hover:text-ink"
         >
           ✕
         </button>
@@ -101,7 +101,7 @@ export default function InAppBrowserBanner({
         {chromeIntentUrl && (
           <a
             href={chromeIntentUrl}
-            className="rounded-lg bg-[#7B4FE0] px-3 py-1.5 text-[11px] font-bold text-white shadow-md shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9]"
+            className="rounded-lg bg-accent px-3 py-1.5 text-sm font-bold text-ink transition hover:bg-accent-strong"
           >
             Buka di Chrome ↗
           </a>
@@ -109,7 +109,7 @@ export default function InAppBrowserBanner({
         <button
           type="button"
           onClick={handleCopyCurrentUrl}
-          className="rounded-lg border border-amber-400/40 bg-[#181520] px-3 py-1.5 text-[11px] font-bold text-amber-100 transition hover:border-amber-300 hover:text-white"
+          className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-bold text-amber-900 transition hover:border-amber-300 hover:text-ink"
         >
           {copiedLink ? "Link Tersalin ✓" : "Salin Link Halaman"}
         </button>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import BottomNav from "@/components/BottomNav";
+import SiteHeader from "@/components/SiteHeader";
 import { getLocationList } from "@/lib/location-data";
 
 export const metadata: Metadata = {
@@ -16,7 +17,7 @@ async function LocationList() {
 
   if (locations.length === 0) {
     return (
-      <p className="mt-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
+      <p className="mt-6 rounded-2xl border border-line bg-white p-6 text-center text-xs text-muted">
         Belum ada lokasi.
       </p>
     );
@@ -29,13 +30,13 @@ async function LocationList() {
           <Link
             href={`/lokasi/${l.slug}`}
             prefetch={false}
-            className="flex items-center gap-3 rounded-2xl border border-[#302A3A] bg-[#181520] p-4 transition hover:border-[#7B4FE0]"
+            className="flex items-center gap-3 rounded-2xl border border-line bg-white p-4 transition hover:border-ink"
           >
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-bold text-white">{l.name}</span>
-              <span className="block truncate text-[11px] text-[#AAA1B8]">{l.sessionCount} sesi</span>
+              <span className="block truncate text-sm font-bold text-ink">{l.name}</span>
+              <span className="block truncate text-[11px] text-muted">{l.sessionCount} sesi</span>
             </span>
-            <span className="shrink-0 text-lg text-[#6F6680]">›</span>
+            <span className="shrink-0 text-lg text-muted">›</span>
           </Link>
         </li>
       ))}
@@ -45,24 +46,27 @@ async function LocationList() {
 
 export default function LocationsPage() {
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink md:pb-12">
+      <SiteHeader active="home" />
+      <div className="px-4 py-6 sm:px-[5%] md:py-10">
       <div className="mx-auto w-full max-w-5xl">
-        <Link href="/" className="text-xs font-bold text-[#AAA1B8] transition hover:text-white">
+        <Link href="/" className="text-xs font-bold text-muted transition hover:text-ink">
           ← Cari foto
         </Link>
         <h1 className="mt-3 text-2xl font-black">Lokasi Hunting Foto Motor</h1>
-        <p className="mt-1 text-xs text-[#AAA1B8] sm:text-sm">
+        <p className="mt-1 text-xs text-muted sm:text-sm">
           Pilih lokasi untuk melihat semua sesi foto sunmori & satmori di sana.
         </p>
         <Suspense
           fallback={
-            <p className="mt-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
+            <p className="mt-6 rounded-2xl border border-line bg-white p-6 text-center text-xs text-muted">
               Memuat daftar lokasi...
             </p>
           }
         >
           <LocationList />
         </Suspense>
+      </div>
       </div>
       <BottomNav active="home" />
     </main>

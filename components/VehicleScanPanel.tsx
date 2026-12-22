@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { trackEvent } from "@/lib/analytics";
+import { ColorSelect } from "@/components/MotorSearch";
+import { CameraIcon, UploadIcon } from "@/components/ui/Icons";
 import {
   ALLOWED_VEHICLE_COLORS,
   type ScannedVehicleJson,
@@ -25,6 +27,9 @@ interface VehicleScanPanelProps {
   isScopePending?: boolean;
   matchedEvents?: ScanMatchedEventSummary[];
   afterResultSlot?: ReactNode;
+  /** Tombol pindai dinonaktifkan dengan pesan ini, mis. saat lokasi & tanggal belum dipilih. */
+  disabledReason?: string;
+  idPrefix?: string;
 }
 
 const MAX_SCAN_DIMENSION = 1280;
@@ -70,19 +75,19 @@ async function compressImageForScan(file: File): Promise<Blob> {
   }
 }
 
-const FIELD_BOX =
-  "rounded-lg border border-[#302A3A] bg-[#181520] px-2.5 py-1.5 transition focus-within:border-[#7B4FE0] hover:border-[#7B4FE0]/60";
 const FIELD_INPUT =
-  "block w-full bg-transparent text-base font-bold text-white outline-none placeholder:font-medium placeholder:text-[#AAA1B8]/70 sm:text-xs";
+  "min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 py-2.5 text-base font-semibold text-ink placeholder:font-medium placeholder:text-muted";
 
 /** Free-text field (plate, model): changes are applied on Enter or when the field loses focus. */
 function EditableTextField({
+  id,
   label,
   value,
   placeholder,
   uppercase = false,
   onCommit,
 }: {
+  id: string;
   label: string;
   value: string | null;
   placeholder: string;
@@ -100,12 +105,12 @@ function EditableTextField({
   }
 
   return (
-    <label className={`${FIELD_BOX} cursor-text`}>
-      <span className="flex items-center justify-between text-[10px] text-[#AAA1B8]">
+    <div>
+      <label htmlFor={id} className="block text-sm font-bold text-ink">
         {label}
-        <span aria-hidden="true">✏️</span>
-      </span>
+      </label>
       <input
+        id={id}
         type="text"
         value={draft}
         placeholder={placeholder}
@@ -121,49 +126,9 @@ function EditableTextField({
             setDraft(value ?? "");
           }
         }}
-        className={`${FIELD_INPUT} ${uppercase ? "uppercase" : ""}`}
+        className={`${FIELD_INPUT} mt-1.5 ${uppercase ? "uppercase" : ""}`}
       />
-    </label>
-  );
-}
-
-/** Colour field limited to the colours the photo database uses. */
-function ColorSelectField({
-  label,
-  value,
-  emptyLabel,
-  onChange,
-}: {
-  label: string;
-  value: string | null;
-  emptyLabel: string;
-  onChange: (value: string | null) => void;
-}) {
-  // The AI may return several candidates ("Hitam/Abu-abu"); keep that as an option until the user picks one.
-  const isCustom =
-    Boolean(value) &&
-    !(ALLOWED_VEHICLE_COLORS as readonly string[]).includes(value as string);
-
-  return (
-    <label className={`${FIELD_BOX} cursor-pointer`}>
-      <span className="flex items-center justify-between text-[10px] text-[#AAA1B8]">
-        {label}
-        <span aria-hidden="true">▾</span>
-      </span>
-      <select
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value || null)}
-        className={`${FIELD_INPUT} cursor-pointer appearance-none [&>option]:bg-[#181520]`}
-      >
-        <option value="">{emptyLabel}</option>
-        {isCustom && <option value={value as string}>{value}</option>}
-        {ALLOWED_VEHICLE_COLORS.map((color) => (
-          <option key={color} value={color}>
-            {color}
-          </option>
-        ))}
-      </select>
-    </label>
+    </div>
   );
 }
 
@@ -178,8 +143,11 @@ export default function VehicleScanPanel({
   isScopePending = false,
   matchedEvents,
   afterResultSlot,
+  disabledReason,
+  idPrefix = "scan",
 }: VehicleScanPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -247,9 +215,8 @@ export default function VehicleScanPanel({
       );
     } finally {
       setIsScanning(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (cameraInputRef.current) cameraInputRef.current.value = "";
     }
   }
 
@@ -280,172 +247,218 @@ export default function VehicleScanPanel({
         scanResult.bike_color ||
         scanResult.jacket_color),
   );
+  const isBlocked = Boolean(disabledReason);
 
-  return (
-    <div className="mb-4 rounded-xl border border-[#7B4FE0]/45 bg-[#100E17]/90 p-3.5 shadow-lg">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold text-white">
-              📷 Scan Foto Motor (AI)
-            </span>
-            <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
-              Auto AI Scan &amp; Ranking 100% ↓
-            </span>
-            {scopeBadge && (
-              <span className="rounded-full border border-sky-500/40 bg-sky-950/60 px-2.5 py-0.5 text-[10px] font-bold text-sky-200">
-                {scopeBadge}
-              </span>
-            )}
-          </div>
-          <p className="text-[11px] text-[#AAA1B8]">
-            Unggah foto motor kamu untuk deteksi otomatis plat, model, warna,
-            dan jaket — hasil paling akurat (100%) langsung diurutkan paling
-            atas.
+  const fileInputs = (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(event) => handleFileSelected(event.target.files?.[0])}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(event) => handleFileSelected(event.target.files?.[0])}
+      />
+    </>
+  );
+
+  if (!scanResult) {
+    return (
+      <div className="space-y-5">
+        {fileInputs}
+        <div>
+          <h3 className="text-[1.6rem] font-extrabold leading-tight tracking-tight text-ink">
+            Ada foto motormu?
+          </h3>
+          <p className="mt-1 text-base text-muted">
+            Pilih foto yang memperlihatkan motor dengan jelas.
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(event) => handleFileSelected(event.target.files?.[0])}
-          />
+        <div className="relative overflow-hidden rounded-2xl bg-ink">
+          {previewUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={previewUrl}
+              alt="Foto motor yang kamu pilih"
+              className={`aspect-[4/3] w-full object-contain ${isScanning ? "opacity-60" : ""}`}
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src="/images/contoh-foto-motor.jpg"
+              alt="Contoh foto: motor dan pengendara terlihat jelas dari samping depan"
+              className="aspect-[4/3] w-full object-cover"
+            />
+          )}
+          {isScanning && (
+            <div
+              role="status"
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ink/55 text-white"
+            >
+              <span className="h-9 w-9 animate-spin rounded-full border-[3px] border-white border-t-transparent" />
+              <span className="text-base font-bold">Membaca ciri motor…</span>
+            </div>
+          )}
+        </div>
 
+        {scanError && (
+          <p role="alert" className="rounded-xl border border-danger/30 bg-red-50 px-4 py-3 text-[15px] font-medium text-danger">
+            {scanError}
+          </p>
+        )}
+        {disabledReason && (
+          <p className="rounded-xl bg-accent-soft px-4 py-3 text-[15px] font-medium text-ink">
+            {disabledReason}
+          </p>
+        )}
+
+        <div className="space-y-2">
           <button
             type="button"
-            disabled={isScanning}
+            disabled={isScanning || isBlocked}
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-lg bg-[#7B4FE0] px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-[#7B4FE0]/25 transition hover:bg-[#683ec9] disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] bg-accent px-5 text-lg font-bold text-ink transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isScanning ? (
-              <>
-                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                <span>Memindai AI...</span>
-              </>
-            ) : (
-              <span>{scanResult ? "📷 Scan Ulang" : "📷 Pilih Foto Motor"}</span>
-            )}
+            <UploadIcon className="h-6 w-6" />
+            {isScanning ? "Memindai…" : "Pilih foto motor"}
           </button>
+          <button
+            type="button"
+            disabled={isScanning || isBlocked}
+            onClick={() => cameraInputRef.current?.click()}
+            className="flex min-h-12 w-full items-center justify-center gap-3 rounded-[10px] text-base font-bold text-ink hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+          >
+            <CameraIcon className="h-6 w-6" />
+            Buka kamera
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-          {(scanResult || previewUrl || scanError) && !isScanning && (
-            <button
-              type="button"
-              onClick={handleReset}
-              className="rounded-lg border border-[#302A3A] bg-[#181520] px-3 py-2 text-xs font-bold text-[#AAA1B8] transition hover:border-[#7B4FE0] hover:text-white"
-            >
-              Reset Scan
-            </button>
-          )}
+  return (
+    <div className="space-y-5">
+      {fileInputs}
+      <div className="flex items-start gap-4">
+        {previewUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={previewUrl}
+            alt="Foto motor yang dipindai"
+            className="h-20 w-24 shrink-0 rounded-xl bg-ink object-contain"
+          />
+        )}
+        <div className="min-w-0">
+          <h3 className="text-xl font-extrabold tracking-tight text-ink">Ciri motor terbaca</h3>
+          <p className="mt-1 text-[15px] text-muted" role="status">
+            {isMatchingResults
+              ? "Sedang mencocokkan foto…"
+              : isScopePending
+                ? "Pilih lokasi dan tanggal dulu untuk mencocokkan foto."
+                : hasAnyDetectedField
+                  ? `${matchedCount} foto cocok. Yang paling mirip tampil paling atas.`
+                  : "Motor belum terbaca jelas. Isi cirinya sendiri atau coba foto yang lebih dekat."}
+          </p>
+          {scopeBadge && <p className="mt-1 text-sm font-semibold text-ink">{scopeBadge}</p>}
         </div>
       </div>
 
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <EditableTextField
+          key={`plate-${scanResult.plate_number ?? ""}`}
+          id={`${idPrefix}-plat`}
+          label="Plat nomor"
+          value={scanResult.plate_number}
+          placeholder="Belum terbaca"
+          uppercase
+          onCommit={(value) => applyEdit({ plate_number: value })}
+        />
+        <EditableTextField
+          key={`model-${scanResult.bike_model ?? ""}`}
+          id={`${idPrefix}-model`}
+          label="Model motor"
+          value={scanResult.bike_model}
+          placeholder="Belum terbaca"
+          onCommit={(value) => applyEdit({ bike_model: value })}
+        />
+        <ColorSelect
+          id={`${idPrefix}-warna-motor`}
+          label="Warna motor"
+          compact
+          value={scanResult.bike_color ?? ""}
+          emptyLabel="Belum terbaca"
+          extraOption={customColor(scanResult.bike_color)}
+          onChange={(value) => applyEdit({ bike_color: value || null })}
+        />
+        <ColorSelect
+          id={`${idPrefix}-warna-jaket`}
+          label="Warna jaket"
+          compact
+          value={scanResult.jacket_color ?? ""}
+          emptyLabel="Tidak terlihat"
+          extraOption={customColor(scanResult.jacket_color)}
+          onChange={(value) => applyEdit({ jacket_color: value || null })}
+        />
+      </div>
+      <p className="text-sm text-muted">
+        Ada yang kurang tepat? Ubah kolomnya, foto langsung dicocokkan ulang.
+      </p>
+
+      {matchedEvents && matchedEvents.length > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {matchedEvents.map((ev) => (
+            <li
+              key={`${ev.location}-${ev.date}`}
+              className="rounded-full border border-line bg-paper px-3 py-1 text-sm font-semibold text-ink"
+            >
+              {ev.location}
+              {ev.date ? ` · ${ev.date}` : ""} ({ev.count})
+            </li>
+          ))}
+        </ul>
+      )}
+
       {scanError && (
-        <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-200">
-          ⚠️ {scanError}
-        </div>
+        <p role="alert" className="rounded-xl border border-danger/30 bg-red-50 px-4 py-3 text-[15px] font-medium text-danger">
+          {scanError}
+        </p>
       )}
 
-      {scanResult && (
-        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[#302A3A] pt-3 lg:grid-cols-12">
-          {previewUrl && (
-            <div className="flex items-center justify-center overflow-hidden rounded-lg border border-[#302A3A] bg-[#0F172A] p-1 lg:col-span-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={previewUrl}
-                alt="Foto motor yang dipindai"
-                className="max-h-28 w-full rounded object-contain"
-              />
-            </div>
-          )}
+      {afterResultSlot && <div className="border-t border-line pt-5">{afterResultSlot}</div>}
 
-          <div
-            className={`space-y-2 ${previewUrl ? "lg:col-span-10" : "lg:col-span-12"}`}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={isScanning}
+          onClick={() => fileInputRef.current?.click()}
+          className="flex min-h-12 items-center gap-2 rounded-[10px] border-[1.5px] border-ink px-4 text-base font-bold text-ink hover:bg-ink/5 disabled:opacity-50"
+        >
+          <UploadIcon className="h-5 w-5" />
+          {isScanning ? "Memindai…" : "Pakai foto lain"}
+        </button>
+        {!isScanning && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="min-h-12 rounded-[10px] px-4 text-base font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-[#D9CBFF]">
-                Hasil Analisis AI:
-              </span>
-              {isMatchingResults ? (
-                <span className="rounded-full border border-[#7B4FE0]/40 bg-[#7B4FE0]/15 px-2.5 py-0.5 text-[10px] font-bold text-[#D9CBFF]">
-                  Mencocokkan foto sesi...
-                </span>
-              ) : isScopePending ? (
-                <span className="rounded-full border border-sky-500/40 bg-sky-950/60 px-2.5 py-0.5 text-[10px] font-bold text-sky-200">
-                  Pilih Event &amp; Tanggal di bawah untuk mencocokkan
-                </span>
-              ) : hasAnyDetectedField ? (
-                <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
-                  Ditemukan {matchedCount} foto (urutan 100% → menurun)
-                </span>
-              ) : (
-                <span className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
-                  Kendaraan belum terbaca jelas — coba foto lebih dekat
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <EditableTextField
-                key={`plate-${scanResult.plate_number ?? ""}`}
-                label="Plat Nomor"
-                value={scanResult.plate_number}
-                placeholder="Belum terdeteksi"
-                uppercase
-                onCommit={(value) => applyEdit({ plate_number: value })}
-              />
-              <EditableTextField
-                key={`model-${scanResult.bike_model ?? ""}`}
-                label="Model Motor"
-                value={scanResult.bike_model}
-                placeholder="Belum terdeteksi"
-                onCommit={(value) => applyEdit({ bike_model: value })}
-              />
-              <ColorSelectField
-                label="Warna Motor"
-                value={scanResult.bike_color}
-                emptyLabel="Belum terdeteksi"
-                onChange={(value) => applyEdit({ bike_color: value })}
-              />
-              <ColorSelectField
-                label="Warna Jaket"
-                value={scanResult.jacket_color}
-                emptyLabel="Tidak terlihat"
-                onChange={(value) => applyEdit({ jacket_color: value })}
-              />
-            </div>
-            <p className="text-[10px] text-[#AAA1B8]">
-              ✏️ Hasil AI kurang tepat? Ketuk kolom di atas untuk mengubahnya,
-              hasil foto langsung dicocokkan ulang.
-            </p>
-
-            {matchedEvents && matchedEvents.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[10px] font-bold text-[#AAA1B8]">
-                  Event &amp; Tanggal:
-                </span>
-                {matchedEvents.map((ev) => (
-                  <span
-                    key={`${ev.location}-${ev.date}`}
-                    className="rounded-full border border-[#7B4FE0]/40 bg-[#181520] px-2 py-0.5 text-[10px] font-bold text-[#D9CBFF]"
-                  >
-                    📍 {ev.location}
-                    {ev.date ? ` • 📅 ${ev.date}` : ""} ({ev.count})
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {scanResult && afterResultSlot && (
-        <div className="mt-3 border-t border-[#302A3A] pt-3">
-          {afterResultSlot}
-        </div>
-      )}
+            Hapus hasil
+          </button>
+        )}
+      </div>
     </div>
   );
+}
+
+function customColor(value: string | null): string | null {
+  if (!value) return null;
+  return (ALLOWED_VEHICLE_COLORS as readonly string[]).includes(value) ? null : value;
 }

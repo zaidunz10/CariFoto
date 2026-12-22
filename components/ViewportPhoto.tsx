@@ -8,6 +8,8 @@ interface ViewportPhotoProps {
   fallbackSrc?: string;
   alt: string;
   className?: string;
+  /** Ukuran asli gambar setelah termuat (dipakai galeri bila metadata Drive tidak tepat). */
+  onDimensions?: (width: number, height: number) => void;
 }
 
 /**
@@ -23,6 +25,7 @@ export default function ViewportPhoto({
   fallbackSrc,
   alt,
   className,
+  onDimensions,
 }: ViewportPhotoProps) {
   const holderRef = useRef<HTMLSpanElement | null>(null);
   const [inView, setInView] = useState(false);
@@ -58,7 +61,13 @@ export default function ViewportPhoto({
           decoding="async"
           fetchPriority={inView ? "high" : "low"}
           className={`${className ?? ""} transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
-          onLoad={() => setLoadedSrc(currentSrc)}
+          onLoad={(event) => {
+            setLoadedSrc(currentSrc);
+            const img = event.currentTarget;
+            if (onDimensions && img.naturalWidth && img.naturalHeight) {
+              onDimensions(img.naturalWidth, img.naturalHeight);
+            }
+          }}
           onError={() => {
             if (!useFallback) setFailedSrc(src);
           }}

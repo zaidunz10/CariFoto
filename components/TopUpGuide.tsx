@@ -17,7 +17,7 @@ interface Slide {
 function Finger({ className = "" }: { className?: string }) {
   return (
     <span className={`pointer-events-none absolute ${className}`} aria-hidden="true">
-      <span className="tg-ripple absolute -left-2 -top-2 h-9 w-9 rounded-full bg-[#7B4FE0]/50" />
+      <span className="tg-ripple absolute -left-2 -top-2 h-9 w-9 rounded-full bg-accent-soft" />
       <span className="tg-finger relative block text-3xl drop-shadow-lg">👆</span>
     </span>
   );
@@ -26,8 +26,8 @@ function Finger({ className = "" }: { className?: string }) {
 function MockButton({ children, tone = "primary" }: { children: ReactNode; tone?: "primary" | "green" }) {
   return (
     <div
-      className={`rounded-xl px-4 py-3 text-center text-sm font-bold text-white ${
-        tone === "green" ? "bg-[#25D366]" : "bg-[#7B4FE0]"
+      className={`rounded-xl px-4 py-3 text-center text-sm font-bold text-ink ${
+        tone === "green" ? "bg-accent" : "bg-accent"
       }`}
     >
       {children}
@@ -44,7 +44,7 @@ const SLIDES: Slide[] = [
     body: "Pakai Gmail yang sama seperti di aplikasi Watermark Pro, supaya kredit masuk ke akunmu.",
     mock: (
       <div className="relative space-y-3">
-        <div className="text-center text-[11px] text-[#AAA1B8]">Top Up Kredit Foto AI</div>
+        <div className="text-center text-[11px] text-muted">Top Up Kredit Foto AI</div>
         <MockButton>Masuk dengan Google</MockButton>
         <Finger className="right-6 top-9" />
       </div>
@@ -55,9 +55,9 @@ const SLIDES: Slide[] = [
     body: "Pilih paket yang tersedia, atau isi sendiri nominal Rupiah / jumlah foto yang kamu mau.",
     mock: (
       <div className="relative space-y-2">
-        <div className="rounded-xl border-2 border-[#7B4FE0] bg-[#7B4FE0]/10 px-3 py-2.5 text-sm font-bold">Paket A</div>
-        <div className="rounded-xl border border-[#302A3A] px-3 py-2.5 text-sm text-[#AAA1B8]">Paket B</div>
-        <div className="rounded-xl border border-dashed border-[#302A3A] px-3 py-2.5 text-sm text-[#AAA1B8]">
+        <div className="rounded-xl border-2 border-ink bg-accent-soft px-3 py-2.5 text-sm font-bold">Paket A</div>
+        <div className="rounded-xl border border-line px-3 py-2.5 text-sm text-muted">Paket B</div>
+        <div className="rounded-xl border border-dashed border-line px-3 py-2.5 text-sm text-muted">
           Isi sendiri…
         </div>
         <Finger className="right-8 top-3" />
@@ -69,9 +69,9 @@ const SLIDES: Slide[] = [
     body: "Ketuk “Bayar pakai QRIS”. Nominal sudah terisi otomatis. Selesaikan dalam 5 menit.",
     mock: (
       <div className="relative space-y-3">
-        <div className="flex items-center justify-between rounded-xl border border-[#302A3A] px-3 py-2 text-xs text-[#AAA1B8]">
+        <div className="flex items-center justify-between rounded-xl border border-line px-3 py-2 text-xs text-muted">
           <span>Batas waktu</span>
-          <span className="font-bold text-white">04:59</span>
+          <span className="font-bold text-ink">04:59</span>
         </div>
         <MockButton>Bayar pakai QRIS</MockButton>
         <Finger className="right-6 top-14" />
@@ -94,7 +94,7 @@ const SLIDES: Slide[] = [
             <span className="block h-full w-full bg-[#111]" />
           </span>
         ))}
-        <div className="tg-scan absolute left-1 right-1 h-1 rounded bg-[#7B4FE0] shadow-[0_0_12px_#7B4FE0]" style={{ top: "8%" }} />
+        <div className="tg-scan absolute left-1 right-1 h-1 rounded bg-accent shadow-[0_0_12px_#55DFFF]" style={{ top: "8%" }} />
       </div>
     ),
   },
@@ -104,8 +104,8 @@ const SLIDES: Slide[] = [
     mock: (
       <div className="relative space-y-3">
         <MockButton tone="green">Kirim nota ke WhatsApp</MockButton>
-        <div className="flex items-center justify-center gap-2 text-sm font-bold text-[#4ADE80]">
-          <span className="tg-pop inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#4ADE80] text-[#100E17]">
+        <div className="flex items-center justify-center gap-2 text-sm font-bold text-success">
+          <span className="tg-pop inline-flex h-7 w-7 items-center justify-center rounded-full bg-accent text-ink">
             ✓
           </span>
           Kredit masuk
@@ -116,8 +116,7 @@ const SLIDES: Slide[] = [
   },
 ];
 
-export default function TopUpGuide() {
-  const [open, setOpen] = useState(false);
+export default function TopUpGuide({ onClose }: { onClose: () => void }) {
   const [index, setIndex] = useState(0);
   const touchStartX = useRef<number | null>(null);
   const slide = SLIDES[index];
@@ -125,26 +124,13 @@ export default function TopUpGuide() {
 
   const go = (next: number) => setIndex(Math.max(0, Math.min(SLIDES.length - 1, next)));
   const close = () => {
-    setOpen(false);
     setIndex(0);
+    onClose();
   };
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex w-full items-center justify-between rounded-2xl border border-[#7B4FE0]/40 bg-[#7B4FE0]/10 px-4 py-3 text-left text-sm font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0]"
-      >
-        <span>🎬 Lihat cara top up (1 menit)</span>
-        <span className="text-[#7B4FE0]">›</span>
-      </button>
-    );
-  }
 
   return (
     <section
-      className="ui-rise w-full rounded-2xl border border-[#7B4FE0]/50 bg-[#181520] p-5 shadow-xl"
+      className="ui-rise w-full rounded-2xl border border-line bg-white p-5 shadow-[0_18px_44px_rgba(8,30,54,0.12)] sm:p-6"
       aria-label="Cara top up kredit"
       onTouchStart={(e) => {
         touchStartX.current = e.touches[0]?.clientX ?? null;
@@ -158,17 +144,21 @@ export default function TopUpGuide() {
       }}
     >
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-bold text-white">Cara top up kredit</h2>
-        <button type="button" onClick={close} className="text-xs font-bold text-[#AAA1B8] hover:text-white">
-          Tutup ✕
+        <h2 className="text-xl font-extrabold tracking-tight text-ink">Cara top up kredit</h2>
+        <button
+          type="button"
+          onClick={close}
+          className="min-h-11 rounded-md px-2 text-[15px] font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
+        >
+          Tutup
         </button>
       </div>
 
       {/* key: isi slide diganti → animasi naik + fade */}
       <div key={index} className="ui-rise" aria-live="polite">
-        <div className="rounded-2xl border border-[#302A3A] bg-[#100E17] p-4">{slide.mock}</div>
-        <h3 className="mt-4 text-base font-bold text-white">{slide.title}</h3>
-        <p className="mt-1 text-sm text-[#AAA1B8]">{slide.body}</p>
+        <div className="rounded-2xl border border-line bg-paper p-4">{slide.mock}</div>
+        <h3 className="mt-4 text-lg font-bold text-ink">{slide.title}</h3>
+        <p className="mt-1 text-[15px] text-muted">{slide.body}</p>
       </div>
 
       <div className="mt-4 flex items-center justify-between gap-3">
@@ -180,7 +170,7 @@ export default function TopUpGuide() {
               aria-label={`Langkah ${i + 1}`}
               aria-current={i === index ? "step" : undefined}
               onClick={() => go(i)}
-              className={`h-1.5 rounded-full transition-all ${i === index ? "w-5 bg-[#7B4FE0]" : "w-1.5 bg-[#302A3A]"}`}
+              className={`h-2 rounded-full transition-all ${i === index ? "w-6 bg-ink" : "w-2 bg-line"}`}
             />
           ))}
         </div>
@@ -189,7 +179,7 @@ export default function TopUpGuide() {
             <button
               type="button"
               onClick={() => go(index - 1)}
-              className="rounded-xl border border-[#302A3A] px-3 py-2 text-xs font-bold text-[#D9CBFF]"
+              className="min-h-11 rounded-[10px] border-[1.5px] border-ink px-4 text-[15px] font-bold text-ink"
             >
               Kembali
             </button>
@@ -197,7 +187,7 @@ export default function TopUpGuide() {
           <button
             type="button"
             onClick={() => (isLast ? close() : go(index + 1))}
-            className="rounded-xl bg-[#7B4FE0] px-4 py-2 text-xs font-bold text-white"
+            className="min-h-11 rounded-[10px] bg-accent px-5 text-[15px] font-bold text-ink hover:bg-accent-strong"
           >
             {isLast ? "Mengerti" : "Lanjut"}
           </button>

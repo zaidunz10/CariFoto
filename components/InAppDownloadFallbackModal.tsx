@@ -46,18 +46,18 @@ export default function InAppDownloadFallbackModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-ink/80 p-4 backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-3 rounded-2xl border border-[#7B4FE0]/50 bg-[#181520] p-4 text-white shadow-2xl"
+        className="w-full max-w-md space-y-3 rounded-2xl border border-ink/30 bg-white p-4 text-ink shadow-2xl"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-white">
+            <h3 className="text-sm font-bold text-ink">
               Simpan Foto di Browser {info.appName || "Instagram"}
             </h3>
-            <p className="mt-0.5 text-[11px] text-[#AAA1B8]">
+            <p className="mt-0.5 text-sm text-muted">
               {fallback.name}
             </p>
           </div>
@@ -65,13 +65,13 @@ export default function InAppDownloadFallbackModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup panduan simpan foto"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#302A3A] bg-[#100E17] text-sm font-bold text-white hover:border-[#7B4FE0]"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-paper text-sm font-bold text-ink hover:border-ink"
           >
             ✕
           </button>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-[#302A3A] bg-[#0F172A]">
+        <div className="overflow-hidden rounded-xl border border-line bg-ink">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={fallback.inlineUrl}
@@ -80,7 +80,7 @@ export default function InAppDownloadFallbackModal({
           />
         </div>
 
-        <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900">
           👆{" "}
           <strong>
             Tahan gambar di atas selama 1 detik → pilih &ldquo;Simpan Gambar /
@@ -94,7 +94,7 @@ export default function InAppDownloadFallbackModal({
           {chromeIntentUrl && (
             <a
               href={chromeIntentUrl}
-              className="flex-1 rounded-xl bg-[#7B4FE0] px-3 py-2.5 text-center text-xs font-bold text-white transition hover:bg-[#683ec9]"
+              className="flex-1 rounded-xl bg-accent px-3 py-2.5 text-center text-sm font-bold text-ink transition hover:bg-accent-strong"
             >
               Buka di Chrome ↗
             </a>
@@ -102,7 +102,7 @@ export default function InAppDownloadFallbackModal({
           <button
             type="button"
             onClick={handleCopyUrl}
-            className="flex-1 rounded-xl border border-[#302A3A] bg-[#100E17] px-3 py-2.5 text-xs font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white"
+            className="flex-1 rounded-xl border border-line bg-paper px-3 py-2.5 text-sm font-bold text-ink transition hover:border-ink hover:text-ink"
           >
             {copied ? "Link Tersalin ✓" : "Salin Link Halaman"}
           </button>

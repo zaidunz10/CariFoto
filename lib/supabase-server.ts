@@ -1,10 +1,23 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Session } from "./types";
 import { BROWSER_SESSION_COLUMNS } from "./session-columns";
+import { photographerSlug } from "./photographers";
 
-// Accounts whose sessions are pinned on a chosen date, in this order. Matched on the
+// Accounts whose sessions are pinned once a location and a date are chosen, in this order. Matched on the
 // server so these emails and every session's photographer_id stay out of the browser.
 const PINNED_ACCOUNT_EMAILS = ["zdnsyh10@gmail.com", "zindantaqiyanew@gmail.com"];
+
+// Accounts whose sessions come first once a location and a date are chosen (pin_top), ahead
+// of the ranked accounts. Each one must also be in PINNED_ACCOUNT_EMAILS.
+const ALWAYS_TOP_ACCOUNT_EMAILS = ["zdnsyh10@gmail.com"];
+// Instagram handles of those accounts. The handle is public, so these sessions stay first
+// even where the owner's account cannot be read (no service role key, e.g. local dev).
+const ALWAYS_TOP_HANDLES = new Set(["zaidun_photo"]);
+const ALWAYS_TOP_RANKS = new Set(
+  ALWAYS_TOP_ACCOUNT_EMAILS.map((email) => PINNED_ACCOUNT_EMAILS.indexOf(email) + 1).filter(
+    (rank) => rank > 0,
+  ),
+);
 
 /** Lowercased email and account id of each pinned account, mapped to its rank (1, 2, ...). */
 async function fetchPinnedAccountRanks(client: SupabaseClient): Promise<Map<string, number>> {
@@ -28,6 +41,13 @@ async function fetchPinnedAccountRanks(client: SupabaseClient): Promise<Map<stri
 
 function rankOf(session: Session, ranks: Map<string, number>): number {
   return ranks.get(session.photographer_id?.trim().toLowerCase() || "") ?? 0;
+}
+
+function isAlwaysTop(session: Session, ranks: Map<string, number>): boolean {
+  return (
+    ALWAYS_TOP_RANKS.has(rankOf(session, ranks)) ||
+    ALWAYS_TOP_HANDLES.has(photographerSlug(session.instagram_link))
+  );
 }
 
 /** The session as the browser may see it: no photographer_id. */
@@ -103,6 +123,7 @@ export async function fetchSessionsServer(): Promise<{
     const sessions = ((data || []) as unknown as Session[]).map((session) => ({
       ...toBrowserSession(session),
       pin_rank: rankOf(session, ranks),
+      pin_top: isAlwaysTop(session, ranks),
     }));
     return { sessions, error: null };
   } catch (err) {
@@ -205,6 +226,7 @@ export async function fetchPublicSessionsServer(): Promise<{
     const sessions = ((data || []) as unknown as Session[]).map((session) => ({
       ...session,
       pin_rank: rankOf(session, ranks),
+      pin_top: isAlwaysTop(session, ranks),
     }));
     return { sessions, error: null };
   } catch (err) {
@@ -279,5 +301,29 @@ export async function fetchPhotographerAvatarsServer(): Promise<Record<string, s
     return avatars;
   } catch {
     return {};
+  }
+}
+
+/** Earliest and latest EXIF time ("06:41") among a session's AI-tagged photos. */
+export async function fetchSessionExifRange(
+  sessionId: number,
+): Promise<{ first: string | null; last: string | null }> {
+  const client = getServerSupabaseClient();
+  if (!client) return { first: null, last: null };
+  async function edge(ascending: boolean) {
+    const { data } = await client!
+      .from("photos")
+      .select("exif_time")
+      .eq("session_id", sessionId)
+      .not("exif_time", "is", null)
+      .order("exif_time", { ascending })
+      .limit(1);
+    return (data as Array<{ exif_time?: string | null }> | null)?.[0]?.exif_time ?? null;
+  }
+  try {
+    const [first, last] = await Promise.all([edge(true), edge(false)]);
+    return { first, last };
+  } catch {
+    return { first: null, last: null };
   }
 }

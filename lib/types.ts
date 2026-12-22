@@ -15,6 +15,8 @@ export interface Session {
   deleted_at?: string | null;
   /** Urutan sematan akun prioritas (1, 2, ...), dihitung di server; 0 atau kosong = tidak disematkan. */
   pin_rank?: number;
+  /** Akun yang sesinya paling atas setelah lokasi & tanggal dipilih (dihitung di server). */
+  pin_top?: boolean;
 }
 
 export interface PhotoMetadata {
@@ -39,6 +41,14 @@ export interface DriveItem {
   /** Hanya untuk video: durasi dari Google Drive (milidetik, berupa teks). */
   videoMediaMetadata?: {
     durationMillis?: string;
+    width?: number;
+    height?: number;
+  };
+  /** Hanya untuk foto: ukuran asli dari Google Drive, dipakai untuk menyusun galeri per orientasi. */
+  imageMediaMetadata?: {
+    width?: number;
+    height?: number;
+    rotation?: number;
   };
 }
 

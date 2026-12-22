@@ -1,10 +1,11 @@
-import Link from "next/link";
 import PhotographerAppCta from "@/components/PhotographerAppCta";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import BottomNav from "@/components/BottomNav";
-import PhotographerAvatar from "@/components/PhotographerAvatar";
+import SiteHeader from "@/components/SiteHeader";
+import PhotographerDirectory from "@/components/PhotographerDirectory";
 import { getPhotographerList } from "@/lib/photographer-data";
+import { getLocationList } from "@/lib/location-data";
 
 export const metadata: Metadata = {
   title: "Daftar Fotografer Motor",
@@ -13,66 +14,43 @@ export const metadata: Metadata = {
   alternates: { canonical: "/fotografer" },
 };
 
-const numberFormat = new Intl.NumberFormat("id-ID");
-
 async function PhotographerList() {
-  const photographers = await getPhotographerList();
+  const [photographers, locations] = await Promise.all([getPhotographerList(), getLocationList()]);
 
   if (photographers.length === 0) {
     return (
-      <p className="mt-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
+      <p className="mt-6 rounded-2xl border border-line bg-white p-6 text-center text-[15px] text-muted">
         Belum ada fotografer.
       </p>
     );
   }
 
-  return (
-    <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {photographers.map((p) => (
-        <li key={p.slug}>
-          <Link
-            href={`/fotografer/${p.slug}`}
-            prefetch={false}
-            className="flex items-center gap-3 rounded-2xl border border-[#302A3A] bg-[#181520] p-3 transition hover:border-[#7B4FE0]"
-          >
-            <PhotographerAvatar handle={p.handle} avatarUrl={p.avatarUrl} className="h-12 w-12 text-sm" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-bold text-white">@{p.handle}</span>
-              <span className="block truncate text-[11px] text-[#AAA1B8]">
-                {p.sessionCount} sesi
-                {p.photoCount > 0 ? ` · ${numberFormat.format(p.photoCount)} foto` : ""}
-                {p.topLocation ? ` · ${p.topLocation}` : ""}
-              </span>
-            </span>
-            <span className="shrink-0 text-lg text-[#6F6680]">›</span>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
+  return <PhotographerDirectory photographers={photographers} locations={locations} />;
 }
 
 export default function PhotographersPage() {
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
-      <div className="mx-auto w-full max-w-5xl">
-        <Link href="/" className="text-xs font-bold text-[#AAA1B8] transition hover:text-white">
-          ← Cari foto
-        </Link>
-        <h1 className="mt-3 text-2xl font-black">Fotografer</h1>
-        <p className="mt-1 text-xs text-[#AAA1B8] sm:text-sm">
-          Buka studio fotografer untuk melihat semua sesinya.
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink md:pb-12">
+      <SiteHeader active="photographers" />
+      <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-[5%] md:py-10">
+        <h1 className="text-[2.2rem] font-extrabold leading-tight tracking-[-0.035em] sm:text-[2.8rem]">
+          Fotografer
+        </h1>
+        <p className="mt-1 text-base text-muted sm:text-lg">
+          Temukan fotografer dan lihat hasil hunting mereka.
         </p>
-        <PhotographerAppCta className="mt-4" />
-        <Suspense
-          fallback={
-            <p className="mt-6 rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8]">
-              Memuat daftar fotografer...
-            </p>
-          }
-        >
-          <PhotographerList />
-        </Suspense>
+        <div className="mt-6">
+          <Suspense
+            fallback={
+              <p role="status" className="rounded-2xl border border-line bg-white p-6 text-center text-[15px] text-muted">
+                Memuat daftar fotografer…
+              </p>
+            }
+          >
+            <PhotographerList />
+          </Suspense>
+        </div>
+        <PhotographerAppCta className="mt-10" />
       </div>
       <BottomNav active="home" />
     </main>

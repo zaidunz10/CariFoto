@@ -63,21 +63,21 @@ export default function HomeSeoText({
   return (
     <section
       aria-labelledby="tentang-carifotoku"
-      className="mt-10 border-t border-[#302A3A] pt-6 text-xs leading-relaxed text-[#8E85A0] sm:text-sm"
+      className="mt-10 border-t border-line pt-6 text-xs leading-relaxed text-muted sm:text-sm"
     >
       {locations.length > 0 && (
         <nav aria-labelledby="cari-per-lokasi" className="mb-6">
           <div className="flex items-baseline justify-between gap-2">
             <h2
               id="cari-per-lokasi"
-              className="text-sm font-bold text-[#D9CBFF] sm:text-base"
+              className="text-sm font-bold text-ink sm:text-base"
             >
               Cari foto per lokasi
             </h2>
             <Link
               href="/lokasi"
               prefetch={false}
-              className="shrink-0 text-xs font-bold text-[#B79CFF] hover:text-white"
+              className="shrink-0 text-xs font-bold text-ink hover:text-ink"
             >
               Semua lokasi ›
             </Link>
@@ -88,7 +88,7 @@ export default function HomeSeoText({
                 <Link
                   href={`/lokasi/${l.slug}`}
                   prefetch={false}
-                  className="inline-block rounded-full border border-[#302A3A] bg-[#181520] px-3 py-1.5 text-xs font-bold text-[#D9CBFF] transition hover:border-[#7B4FE0] hover:text-white"
+                  className="inline-block rounded-full border border-line bg-white px-3 py-1.5 text-xs font-bold text-ink transition hover:border-ink hover:text-ink"
                 >
                   Foto {l.name}
                 </Link>
@@ -100,7 +100,7 @@ export default function HomeSeoText({
 
       <h2
         id="tentang-carifotoku"
-        className="text-sm font-bold text-[#D9CBFF] sm:text-base"
+        className="text-sm font-bold text-ink sm:text-base"
       >
         CariFotoku: cari foto motoran, sunmori &amp; satmori
       </h2>
@@ -118,7 +118,7 @@ export default function HomeSeoText({
 
       <h2
         id="pertanyaan-umum"
-        className="mt-6 text-sm font-bold text-[#D9CBFF] sm:text-base"
+        className="mt-6 text-sm font-bold text-ink sm:text-base"
       >
         Pertanyaan umum
       </h2>
@@ -126,9 +126,9 @@ export default function HomeSeoText({
         {FAQ.map(({ q, a }) => (
           <details
             key={q}
-            className="rounded-xl border border-[#302A3A] bg-[#181520] px-4 py-3"
+            className="rounded-xl border border-line bg-white px-4 py-3"
           >
-            <summary className="cursor-pointer font-bold text-[#D9CBFF]">
+            <summary className="cursor-pointer font-bold text-ink">
               {q}
             </summary>
             <p className="mt-2">{a}</p>
@@ -142,21 +142,21 @@ export default function HomeSeoText({
           href={INSTAGRAM_URL}
           target="_blank"
           rel="noopener noreferrer me"
-          className="font-bold text-[#B79CFF] hover:text-white"
+          className="font-bold text-ink hover:text-ink"
         >
           @carifoto.official
         </a>
         . Ada pertanyaan atau kendala? Email kami di{" "}
         <a
           href={`mailto:${CONTACT_EMAIL}`}
-          className="font-bold text-[#B79CFF] hover:text-white"
+          className="font-bold text-ink hover:text-ink"
         >
           {CONTACT_EMAIL}
         </a>{" "}
         atau telepon{" "}
         <a
           href={`tel:${CONTACT_PHONE}`}
-          className="font-bold text-[#B79CFF] hover:text-white"
+          className="font-bold text-ink hover:text-ink"
         >
           {CONTACT_PHONE_DISPLAY}
         </a>

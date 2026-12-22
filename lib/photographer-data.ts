@@ -2,6 +2,7 @@ import { cacheLife } from "next/cache";
 import {
   groupSessionsByPhotographer,
   listPhotographers,
+  pickAvatarUrl,
   summarizePhotographer,
   type PhotographerStudio,
   type PhotographerSummary,
@@ -9,9 +10,22 @@ import {
 import {
   fetchPhotographerAvatarsServer,
   fetchPublicSessionsServer,
+  fetchSessionByIdServer,
+  fetchSessionExifRange,
   fetchSessionPhotoStats,
 } from "./supabase-server";
-import { getDriveFolderStats } from "./drive-server";
+import {
+  findDriveFolderCover,
+  getDriveFolderStats,
+  listDriveSubfolderNames,
+} from "./drive-server";
+import { parseTimeToMinutes } from "./drive";
+import {
+  hourRangeFromTimes,
+  mainHourCluster,
+  parseHourRangeFromName,
+  type HourRange,
+} from "./shooting-hours";
 import { normalizeWhatsAppNumber } from "./whatsapp";
 
 // Each "use cache" function below fetches on its own and never calls another cached
@@ -35,6 +49,59 @@ async function getAvatars() {
   // Profile photos change rarely.
   cacheLife("hours");
   return fetchPhotographerAvatarsServer();
+}
+
+/**
+ * Google profile photo of each photographer, keyed by handle slug (photographerSlug), for the
+ * session lists on the home and location pages. Only the handle and the photo URL reach the
+ * browser, never the account email or id. Photographers without a Google photo are left out.
+ */
+export async function getAvatarsByHandle(): Promise<Record<string, string>> {
+  "use cache";
+  cacheLife("hours");
+  const [{ sessions }, avatars] = await Promise.all([
+    fetchPublicSessionsServer(),
+    fetchPhotographerAvatarsServer(),
+  ]);
+  const byHandle: Record<string, string> = {};
+  for (const [slug, list] of groupSessionsByPhotographer(sessions)) {
+    const url = pickAvatarUrl(list, avatars, 128);
+    if (url) byHandle[slug] = url;
+  }
+  return byHandle;
+}
+
+/**
+ * Small cover and photo count of one session, cached per session for a day: the first
+ * AI-tagged photo, or else the first photo in the session's Drive folder.
+ */
+export async function getSessionCover(
+  sessionId: number,
+): Promise<{ coverFileId: string | null; photoCount: number }> {
+  "use cache";
+  cacheLife("days");
+  const stats = await fetchSessionPhotoStats([sessionId]);
+  const fromTable = stats[sessionId] ?? { coverFileId: null, photoCount: 0 };
+  if (fromTable.coverFileId) return fromTable;
+  const { session } = await fetchSessionByIdServer(sessionId);
+  const driveCover = session ? await findDriveFolderCover(session.drive_folder_id) : null;
+  return { coverFileId: driveCover, photoCount: fromTable.photoCount };
+}
+
+/**
+ * Jam motret satu sesi, cached per sesi sehari: dari nama folder jam di Drive
+ * ("06.00 - 07.00" ...), atau dari jam EXIF foto bila sesi tidak punya folder jam.
+ */
+export async function getSessionHours(sessionId: number): Promise<HourRange | null> {
+  "use cache";
+  cacheLife("days");
+  const { session } = await fetchSessionByIdServer(sessionId);
+  if (!session) return null;
+  const names = await listDriveSubfolderNames(session.drive_folder_id);
+  const fromFolders = mainHourCluster((names ?? []).map(parseHourRangeFromName));
+  if (fromFolders) return fromFolders;
+  const exif = await fetchSessionExifRange(sessionId);
+  return hourRangeFromTimes(parseTimeToMinutes(exif.first), parseTimeToMinutes(exif.last));
 }
 
 async function getPhotoStats(sessionIds: number[]) {

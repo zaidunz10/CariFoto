@@ -3,8 +3,10 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import BottomNav from "@/components/BottomNav";
+import SiteHeader from "@/components/SiteHeader";
 import HomeClient from "@/components/HomeClient";
 import { getLocation, getLocationSessions } from "@/lib/location-data";
+import { getAvatarsByHandle } from "@/lib/photographer-data";
 import type { Session } from "@/lib/types";
 import { locationSlug, MIN_SESSIONS_FOR_INDEX, type LocationDetail } from "@/lib/locations";
 import { SITE_URL } from "@/lib/site";
@@ -57,8 +59,8 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 function LocationLoadingFallback() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#100E17] px-4 text-white">
-      <div className="w-full max-w-sm rounded-2xl border border-[#302A3A] bg-[#181520] p-6 text-center text-xs text-[#AAA1B8] sm:text-sm">
+    <main className="flex min-h-screen items-center justify-center bg-paper px-4 text-ink">
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-white p-6 text-center text-xs text-muted sm:text-sm">
         Memuat sesi lokasi...
       </div>
     </main>
@@ -68,9 +70,11 @@ function LocationLoadingFallback() {
 function LocationContent({
   location,
   sessions,
+  avatarsByHandle,
 }: {
   location: LocationDetail;
   sessions: Session[];
+  avatarsByHandle: Record<string, string>;
 }) {
   const latest = formatShortDate(location.latestDate);
   const breadcrumb = {
@@ -84,32 +88,39 @@ function LocationContent({
   };
 
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink md:pb-12">
+      <SiteHeader active="home" />
+      <div className="px-4 py-6 sm:px-[5%] md:py-10">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb).replace(/</g, "\\u003c") }}
       />
       <div className="mx-auto w-full max-w-5xl">
-        <nav className="flex items-center gap-1.5 text-xs font-bold text-[#AAA1B8]">
-          <Link href="/" className="transition hover:text-white">
+        <nav className="flex items-center gap-1.5 text-xs font-bold text-muted">
+          <Link href="/" className="transition hover:text-ink">
             Cari foto
           </Link>
           <span>›</span>
-          <Link href="/lokasi" className="transition hover:text-white">
+          <Link href="/lokasi" className="transition hover:text-ink">
             Lokasi
           </Link>
         </nav>
 
         <h1 className="mt-3 text-2xl font-black sm:text-3xl">Foto {eventName(location.name)}</h1>
-        <p className="mt-2 max-w-2xl text-xs leading-relaxed text-[#AAA1B8] sm:text-sm">
+        <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted sm:text-sm">
           {location.sessionCount} sesi foto motoran di {location.name} dari {location.photographerCount} fotografer
           {latest ? `, terbaru ${latest}` : ""}. Pilih tanggal kamu riding, atau langsung Scan Motor AI untuk
           mencari fotomu di semua sesi {location.name}, lalu unduh versi HD-nya.
         </p>
 
         <div className="mt-6">
-          <HomeClient initialSessions={sessions} lockedLocation={location.name} />
+          <HomeClient
+            initialSessions={sessions}
+            lockedLocation={location.name}
+            avatarsByHandle={avatarsByHandle}
+          />
         </div>
+      </div>
       </div>
       <BottomNav active="home" />
     </main>
@@ -125,9 +136,14 @@ async function LocationLoader({ params }: { params: Params }) {
 
   const location = await getLocation(slug);
   if (!location) notFound();
-  const sessions = await getLocationSessions(slug, location.name);
+  const [sessions, avatarsByHandle] = await Promise.all([
+    getLocationSessions(slug, location.name),
+    getAvatarsByHandle(),
+  ]);
 
-  return <LocationContent location={location} sessions={sessions} />;
+  return (
+    <LocationContent location={location} sessions={sessions} avatarsByHandle={avatarsByHandle} />
+  );
 }
 
 export default function LocationPage({ params }: { params: Params }) {

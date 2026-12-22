@@ -19,7 +19,7 @@ export default function PhotographerAvatar({ handle, avatarUrl, className }: Pho
 
   return (
     <span
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#7B4FE0] font-black text-white ${className}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-ink font-black text-white ${className}`}
     >
       {avatarUrl && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element

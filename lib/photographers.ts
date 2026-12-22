@@ -2,6 +2,7 @@
 // uploaded with. Handles are typed by hand in the app ("@JaguarShoot", "jaguarshoot ",
 // "queen r"), so they are reduced to one slug before grouping.
 import type { Session } from "./types";
+import { locationSlug } from "./locations";
 
 export interface StudioSession {
   id: number;
@@ -25,6 +26,10 @@ export interface PhotographerSummary {
   topLocation: string | null;
   /** Profile photo of the account that uploads these sessions. */
   avatarUrl: string | null;
+  /** Newest sessions first (up to 3): thumbnails and shooting hours on the directory. */
+  recentSessionIds: number[];
+  /** Every location slug this photographer has a session at (location filter). */
+  locationSlugs: string[];
 }
 
 export interface PhotographerStudio extends PhotographerSummary {
@@ -120,6 +125,10 @@ export function summarizePhotographer(
     lastUploadAt: latest?.created_at ?? latest?.session_date ?? null,
     topLocation: mostCommon(sessions.map((s) => s.location ?? "")),
     avatarUrl: pickAvatarUrl(sessions, avatarsByAccount),
+    recentSessionIds: sessions.slice(0, 3).map((s) => s.id),
+    locationSlugs: Array.from(
+      new Set(sessions.map((s) => locationSlug(s.location)).filter(Boolean)),
+    ),
   };
 }
 

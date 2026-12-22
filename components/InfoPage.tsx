@@ -1,5 +1,6 @@
 import Link from "next/link";
 import BottomNav from "@/components/BottomNav";
+import SiteHeader from "@/components/SiteHeader";
 
 // Shared frame for the plain text pages (Tentang, Kontak, Syarat & Ketentuan).
 export const INFO_LINKS = [
@@ -17,7 +18,7 @@ export function InfoLinks({ className = "" }: { className?: string }) {
             <Link
               href={link.href}
               prefetch={false}
-              className="font-bold text-[#B79CFF] hover:text-white"
+              className="font-bold text-ink hover:text-ink"
             >
               {link.label}
             </Link>
@@ -38,23 +39,26 @@ export default function InfoPage({
   children: React.ReactNode;
 }) {
   return (
-    <main className="min-h-screen w-full bg-[#100E17] px-4 py-5 pb-28 text-white sm:px-8 lg:px-12">
+    <main className="min-h-screen w-full bg-paper pb-28 text-ink md:pb-12">
+      <SiteHeader />
+      <div className="px-4 py-6 sm:px-[5%] md:py-10">
       <article className="mx-auto w-full max-w-2xl">
         <Link
           href="/"
-          className="text-xs font-bold text-[#AAA1B8] transition hover:text-white"
+          className="text-xs font-bold text-muted transition hover:text-ink"
         >
           ← Cari foto
         </Link>
-        <h1 className="mt-3 text-2xl font-black">{title}</h1>
+        <h1 className="mt-3 text-[2rem] font-extrabold tracking-[-0.03em] sm:text-[2.6rem]">{title}</h1>
         {intro && (
-          <p className="mt-1 text-xs text-[#AAA1B8] sm:text-sm">{intro}</p>
+          <p className="mt-1 text-xs text-muted sm:text-sm">{intro}</p>
         )}
-        <div className="mt-6 space-y-4 text-sm leading-relaxed text-[#C9C1D6] [&_a]:font-bold [&_a]:text-[#B79CFF] [&_a:hover]:text-white [&_h2]:mt-8 [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-white [&_li]:ml-5 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ul]:list-disc [&_ul]:space-y-2">
+        <div className="mt-6 space-y-4 text-base leading-relaxed text-ink [&_a]:font-bold [&_a]:text-ink [&_a]:underline [&_a]:decoration-2 [&_a]:underline-offset-4 [&_h2]:mt-8 [&_h2]:text-xl [&_h2]:font-extrabold [&_h2]:text-ink [&_li]:ml-5 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ul]:list-disc [&_ul]:space-y-2">
           {children}
         </div>
-        <InfoLinks className="mt-10 border-t border-[#302A3A] pt-4 text-xs" />
+        <InfoLinks className="mt-10 border-t border-line pt-4 text-xs" />
       </article>
+      </div>
       <BottomNav active="home" />
     </main>
   );

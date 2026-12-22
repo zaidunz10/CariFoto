@@ -45,10 +45,10 @@ export default function AuthCallback() {
   }, [router])
 
   return (
-    <main className="min-h-screen bg-[#100E17] flex items-center justify-center text-white">
+    <main className="min-h-screen bg-paper flex items-center justify-center text-ink">
       <div className="text-center">
-        <div className="animate-spin rounded-full h-10 w-10 border-4 border-[#302A3A] border-t-[#7B4FE0] mx-auto mb-4" />
-        <p className="text-sm text-[#AAA1B8]">{message}</p>
+        <div className="animate-spin rounded-full h-10 w-10 border-4 border-line border-t-ink mx-auto mb-4" />
+        <p className="text-sm text-muted">{message}</p>
       </div>
     </main>
   )

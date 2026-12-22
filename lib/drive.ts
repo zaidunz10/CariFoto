@@ -731,3 +731,32 @@ export function formatVideoDuration(durationMillis?: string | number | null): st
   const ss = String(seconds).padStart(2, "0");
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${ss}` : `${minutes}:${ss}`;
 }
+
+/**
+ * Rasio lebar/tinggi foto Drive (rotasi 90/270 ditukar). Tanpa metadata dianggap lanskap 3:2,
+ * bentuk paling umum foto motoran. Dibatasi supaya panorama/potret ekstrem tidak merusak baris.
+ */
+export function getPhotoAspectRatio(item: {
+  imageMediaMetadata?: { width?: number; height?: number; rotation?: number };
+}): number {
+  const meta = item.imageMediaMetadata;
+  const width = Number(meta?.width);
+  const height = Number(meta?.height);
+  if (!width || !height) return 1.5;
+  const rotated = meta?.rotation === 1 || meta?.rotation === 3;
+  const ratio = rotated ? height / width : width / height;
+  return Math.min(2.2, Math.max(0.55, ratio));
+}
+
+/**
+ * Rasio lebar/tinggi video Drive. Video hasil aplikasi umumnya potret (9:16), jadi itu
+ * bawaannya bila Drive belum punya ukuran videonya.
+ */
+export function getVideoAspectRatio(item: {
+  videoMediaMetadata?: { width?: number; height?: number };
+}): number {
+  const width = Number(item.videoMediaMetadata?.width);
+  const height = Number(item.videoMediaMetadata?.height);
+  if (!width || !height) return 9 / 16;
+  return Math.min(16 / 9, Math.max(9 / 16, width / height));
+}
