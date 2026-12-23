@@ -86,6 +86,7 @@ import {
   formatSessionShortDate,
   normalizeWhatsAppNumber,
 } from "@/lib/whatsapp";
+import { formatExifClock, resolveOrderHourLabel } from "@/lib/shooting-hours";
 
 const EMPTY_FILTERS: PhotoFilters = {
   plateNumber: "",
@@ -714,12 +715,11 @@ export default function SessionDetailClient({
 
     if (!photos.length && !videos.length) return;
 
-    const currentSubfolder = folderStack[folderStack.length - 1]?.name || "";
     const message = buildWhatsAppMessage({
       sessionLocation: session.location,
       sessionDate: session.session_date,
       instagramLink: session.instagram_link,
-      currentSubfolder,
+      currentSubfolder: orderHourLabel(photos),
       photos: photos.map((photo) => ({
         id: photo.id,
         webViewLink: photo.webViewLink,
@@ -893,6 +893,22 @@ export default function SessionDetailClient({
       ? driveFolders.filter((folder) => folder.id !== videoRootId)
       : driveFolders;
 
+  /** Waktu EXIF satu foto: dari data AI bila ada, kalau tidak dari Google Drive. */
+  function photoExifTime(photo: DriveItem): string | null {
+    return metadataByDriveId.get(photo.id)?.exif_time || photo.imageMediaMetadata?.time || null;
+  }
+
+  /**
+   * Jam EXIF di pesan pesanan: folder jam di jalur yang dibuka (juga saat foto ada di
+   * subfolder "part 1" di dalam folder jam), atau jam EXIF foto yang dipesan.
+   */
+  function orderHourLabel(photos: DriveItem[]): string {
+    return resolveOrderHourLabel({
+      folderNames: folderStack.slice(tabRootDepth).map((folder) => folder.name),
+      photoTimes: photos.map(photoExifTime),
+    });
+  }
+
   function openPhotoTab() {
     if (!inVideoTab || !initialRootFolderId) return;
     const rootId = initialRootFolderId;
@@ -948,6 +964,7 @@ export default function SessionDetailClient({
       ? `Pesan ${selectedPhotos.length} foto`
       : "Pesan via WhatsApp";
   const canOrderWhatsApp = Boolean(normalizeWhatsAppNumber(session.whatsapp_number));
+  const selectedPhotoClock = selectedPhoto ? formatExifClock(photoExifTime(selectedPhoto)) : "";
 
   function startSelectMode() {
     setMultiSelectMode(true);
@@ -965,7 +982,7 @@ export default function SessionDetailClient({
       sessionLocation: session.location,
       sessionDate: session.session_date,
       instagramLink: session.instagram_link,
-      currentSubfolder: folderStack[folderStack.length - 1]?.name || "",
+      currentSubfolder: orderHourLabel(photos),
     });
     if (signal) setChatOpenSignal(signal);
   }
@@ -1703,8 +1720,11 @@ export default function SessionDetailClient({
             ...(isScanMode && scanMatchPercentById.has(selectedPhoto.id)
               ? [`${scanMatchPercentById.get(selectedPhoto.id)}% cocok`]
               : []),
-            ...(selectedPhotoMetadata?.exif_time ? [`Jam ${selectedPhotoMetadata.exif_time}`] : []),
-            ...(currentHour && !selectedPhotoMetadata?.exif_time ? [currentHour.name] : []),
+            ...(selectedPhotoClock
+              ? [`Jam ${selectedPhotoClock}`]
+              : currentHour
+                ? [currentHour.name]
+                : []),
           ]}
           details={
             isLoadingMetadata && !selectedPhotoMetadata

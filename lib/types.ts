@@ -49,6 +49,8 @@ export interface DriveItem {
     width?: number;
     height?: number;
     rotation?: number;
+    /** Waktu EXIF dari kamera, format Drive "2026:12:20 10:31:32". */
+    time?: string;
   };
 }
 

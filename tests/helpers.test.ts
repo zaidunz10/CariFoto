@@ -1161,3 +1161,34 @@ test("shooting hours per photographer: most common session range wins", async ()
   ];
   assert.equal(formatHourRange(mainHourCluster(sessions, -1)!), "06.00–12.00");
 });
+
+test("order message hour (Jam EXIF): hour folder, part subfolder, or photo EXIF time", async () => {
+  const { exifClockToMinutes, formatExifClock, resolveOrderHourLabel } = await import("../lib/shooting-hours");
+
+  // Format waktu EXIF dari Google Drive, data AI, dan ISO
+  assert.equal(exifClockToMinutes("2026:12:20 10:31:32"), 631);
+  assert.equal(exifClockToMinutes("06:41"), 401);
+  assert.equal(exifClockToMinutes("2026-12-20T07:05:00"), 425);
+  assert.equal(exifClockToMinutes("2026:12:20"), null);
+  assert.equal(exifClockToMinutes(""), null);
+  assert.equal(formatExifClock("2026:12:20 10:31:32"), "10.31");
+  assert.equal(formatExifClock(null), "");
+
+  // Folder jam biasa
+  assert.equal(resolveOrderHourLabel({ folderNames: ["07.00 - 08.00"] }), "07.00 - 08.00");
+  // Foto di subfolder "part 1" di dalam folder jam: jamnya tetap tertulis
+  assert.equal(
+    resolveOrderHourLabel({ folderNames: ["07.00 - 08.00", "part 1"], photoTimes: ["2026:12:20 07:12:00"] }),
+    "07.00 - 08.00 (part 1)",
+  );
+  // Foto langsung di folder sesi / hasil cari motor: jam dari EXIF foto
+  assert.equal(resolveOrderHourLabel({ photoTimes: ["2026:12:20 09:32:56"] }), "09.00 - 10.00");
+  assert.equal(
+    resolveOrderHourLabel({ folderNames: [], photoTimes: ["2026:12:20 10:31:32", null, "09:32"] }),
+    "09.00 - 11.00",
+  );
+  // Folder bukan jam dan tanpa EXIF: nama folder seperti sebelumnya; tidak ada apa pun: kosong
+  assert.equal(resolveOrderHourLabel({ folderNames: ["Sesi Pagi"] }), "Sesi Pagi");
+  assert.equal(resolveOrderHourLabel({ folderNames: ["Sesi Pagi"], photoTimes: ["07:10"] }), "07.00 - 08.00");
+  assert.equal(resolveOrderHourLabel({}), "");
+});

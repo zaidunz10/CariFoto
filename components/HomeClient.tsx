@@ -68,6 +68,7 @@ import {
   formatSessionShortDate,
   normalizeWhatsAppNumber,
 } from "@/lib/whatsapp";
+import { formatExifClock, resolveOrderHourLabel } from "@/lib/shooting-hours";
 
 // Pilihan lokasi & tanggal diingat selama tab terbuka, supaya kembali dari galeri
 // tidak mengulang pencarian dari awal.
@@ -848,6 +849,10 @@ export default function HomeClient({
       sessionLocation: item.session.location,
       sessionDate: item.session.session_date,
       instagramLink: item.session.instagram_link,
+      // Hasil cari motor tidak tahu folder jamnya: pakai jam EXIF foto.
+      currentSubfolder: resolveOrderHourLabel({
+        photoTimes: [item.metadata.exif_time, item.photo.imageMediaMetadata?.time],
+      }),
       photos: [
         {
           id: item.photo.id,
@@ -1727,9 +1732,9 @@ export default function HomeClient({
             .join(" · ")}
           badges={[
             `${selectedScanPhoto.matchPercent}% cocok`,
-            ...(selectedScanPhoto.metadata.exif_time
-              ? [`Jam ${selectedScanPhoto.metadata.exif_time}`]
-              : []),
+            ...[formatExifClock(selectedScanPhoto.metadata.exif_time)]
+              .filter(Boolean)
+              .map((clock) => `Jam ${clock}`),
           ]}
           details={[
             { label: "Plat nomor", value: selectedScanPhoto.metadata.plate_number || "Belum terbaca" },
