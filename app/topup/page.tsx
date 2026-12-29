@@ -124,6 +124,18 @@ export default function TopUpPage() {
     };
   }, [user, reloadKey]);
 
+  // Belum login: daftar paket & harga tetap tampil (data paket publik, tidak butuh akun).
+  useEffect(() => {
+    if (loadingUser || user) return;
+    let active = true;
+    fetchCatalog()
+      .then((cat) => active && setCatalog(cat))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [loadingUser, user]);
+
   async function login() {
     if (!supabase) return;
     await supabase.auth.signInWithOAuth({
@@ -592,6 +604,26 @@ export default function TopUpPage() {
               <ApertureIcon className="h-11 w-11 shrink-0 text-ink" />
               <p className="text-base text-ink">1 kredit untuk setiap foto yang berhasil dikenali AI.</p>
             </div>
+            {catalog && (catalog.packages.length > 0 || catalog.custom) && (
+              <section aria-labelledby="harga-kredit" className="mt-8">
+                <h2 id="harga-kredit" className="text-xl font-extrabold tracking-tight text-ink">
+                  Harga kredit
+                </h2>
+                <dl className="mt-2 divide-y divide-line border-y border-line">
+                  {catalog.packages.map((p) => (
+                    <SummaryRow key={p.id} label={photos(p.credits)} value={rupiah(p.price_idr)} />
+                  ))}
+                  {catalog.custom && (
+                    <SummaryRow label="Isi sendiri" value={`${pricePerPhotoText(catalog.custom)} per foto`} />
+                  )}
+                </dl>
+                <p className="mt-3 text-[15px] text-muted">
+                  {catalog.custom &&
+                    `Isi sendiri mulai ${rupiah(catalog.custom.minIdr)} sampai ${rupiah(catalog.custom.maxIdr)}. `}
+                  Pilih paket dan bayar setelah masuk dengan Google.
+                </p>
+              </section>
+            )}
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
