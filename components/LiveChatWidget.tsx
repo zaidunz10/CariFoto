@@ -13,18 +13,26 @@ import {
   getChatMessageReadState,
   getMessageTimestampMs,
   getOrCreateGuestRiderId,
+  getOrCreateRiderSecret,
   getStoredReadTimestamps,
   getStoredRiderName,
-  isValidChatId,
+  isRiderChatId,
   mergeRealtimeChatMessage,
   parseChatPhotoAttachment,
   parseWhatsAppBoldSegments,
+  resetRiderIdentity,
   saveSessionReadTimestamp,
   saveStoredRiderName,
   type ChatMessageReadState,
   type ChatPhotoAttachment,
   type LiveChatOpenSignal,
 } from "@/lib/chat";
+import {
+  ChatApiError,
+  fetchRiderMessages,
+  markRiderMessagesRead,
+  sendRiderMessage,
+} from "@/lib/chat-api";
 import {
   isSupportedChatImageFile,
   uploadChatImageAttachment,
@@ -49,9 +57,6 @@ interface LiveChatWidgetProps {
   aboveActionBar?: boolean;
   externalOpenSignal?: LiveChatOpenSignal | null;
 }
-
-const MESSAGE_SELECT_COLUMNS =
-  "id,session_id,sender_type,sender_name,sender_id,receiver_id,message_text,photo_url,is_read,created_at";
 
 function ChatReadStatusTicks({
   state,
@@ -108,18 +113,6 @@ function ChatReadStatusTicks({
 
 const SCROLLBAR_CLASS =
   "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/15 hover:[&::-webkit-scrollbar-thumb]:bg-white/25";
-
-/**
- * Minta server mengirim notifikasi ke HP fotografer (Edge Function chat-push).
- * Tidak ditunggu dan tidak pernah membuat kirim pesan gagal; server membaca ulang
- * pesannya sendiri dan mencegah notifikasi dobel.
- */
-function notifyPhotographer(messageId: number) {
-  if (!supabase || !Number.isFinite(messageId) || messageId <= 0) return;
-  supabase.functions
-    .invoke("chat-push", { body: { messageId } })
-    .catch(() => undefined);
-}
 
 function getInitials(label: string): string {
   const cleaned = label.replace(/^@/, "").trim();
@@ -183,6 +176,8 @@ export default function LiveChatWidget({
     activeSessionId ? "chat" : "inbox",
   );
   const [riderId, setRiderId] = useState("");
+  const [riderSecret, setRiderSecret] = useState("");
+  const [realtimeTopic, setRealtimeTopic] = useState<string | null>(null);
   const [riderName, setRiderName] = useState("Rider");
   const [isEditingName, setIsEditingName] = useState(false);
   const [isPickingNewChat, setIsPickingNewChat] = useState(false);
@@ -442,13 +437,43 @@ export default function LiveChatWidget({
   // Initialize anonymous guest rider identity & read receipts (no login required)
   useEffect(() => {
     const id = getOrCreateGuestRiderId();
+    const secret = getOrCreateRiderSecret();
     const storedName = getStoredRiderName();
     const storedReads = getStoredReadTimestamps();
     Promise.resolve().then(() => {
       setRiderId(id);
+      setRiderSecret(secret);
       setRiderName(storedName);
       setReadTimestamps(storedReads);
     });
+  }, []);
+
+  // Chat rider lewat server (/api/chat): id rider + kunci rahasia browser ini. Kunci publik
+  // Supabase tidak dipakai untuk membaca atau menulis pesan.
+  const riderCredentials = useMemo(
+    () =>
+      isRiderChatId(riderId) && riderSecret
+        ? { riderId, riderSecret }
+        : null,
+    [riderId, riderSecret],
+  );
+
+  // Server menolak identitas ini (dipakai browser lain, atau id tidak sah): lanjut dengan
+  // identitas baru. Percakapan lama tetap di browser pemiliknya.
+  const handleChatApiError = useCallback((err: unknown) => {
+    if (
+      err instanceof ChatApiError &&
+      (err.code === "RIDER_SECRET_MISMATCH" || err.code === "INVALID_RIDER")
+    ) {
+      const fresh = resetRiderIdentity();
+      setAllMessages([]);
+      setReadTimestamps({});
+      setRealtimeTopic(null);
+      setRiderId(fresh.riderId);
+      setRiderSecret(fresh.riderSecret);
+      return true;
+    }
+    return false;
   }, []);
 
   // Revoke object URL created for local image attachment preview when replaced/unmounted
@@ -492,8 +517,7 @@ export default function LiveChatWidget({
 
   const loadAllMessages = useCallback(
     async (silent: boolean = false) => {
-      const client = supabase;
-      if (!client || !isValidChatId(riderId)) return;
+      if (!riderCredentials) return;
 
       try {
         if (!silent) {
@@ -501,16 +525,9 @@ export default function LiveChatWidget({
           setChatError(null);
         }
 
-        const { data, error } = await client
-          .from("messages")
-          .select(MESSAGE_SELECT_COLUMNS)
-          .or(`sender_id.eq.${riderId},receiver_id.eq.${riderId}`)
-          .order("created_at", { ascending: false })
-          .limit(500);
-
-        if (error) throw error;
-
-        const fetched = (data || []) as ChatMessage[];
+        const { topic, messages: fetched } =
+          await fetchRiderMessages(riderCredentials);
+        setRealtimeTopic(topic);
         setAllMessages((prev) => {
           let merged = silent ? [...prev] : [];
           for (const row of fetched) {
@@ -524,6 +541,7 @@ export default function LiveChatWidget({
           return merged;
         });
       } catch (err) {
+        if (handleChatApiError(err)) return;
         console.error("Gagal memuat riwayat Live Chat:", err);
         if (!silent) {
           setChatError(
@@ -538,11 +556,11 @@ export default function LiveChatWidget({
         }
       }
     },
-    [riderId],
+    [riderCredentials, handleChatApiError],
   );
 
   useEffect(() => {
-    if (!isValidChatId(riderId)) return;
+    if (!riderCredentials) return;
     let isCancelled = false;
     Promise.resolve().then(() => {
       if (!isCancelled) {
@@ -552,10 +570,10 @@ export default function LiveChatWidget({
     return () => {
       isCancelled = true;
     };
-  }, [riderId, loadAllMessages]);
+  }, [riderCredentials, loadAllMessages]);
 
   useEffect(() => {
-    if (!isValidChatId(riderId)) return;
+    if (!riderCredentials) return;
 
     // Muat ulang hanya jika tab disembunyikan cukup lama (>= 1 menit); bolak-balik tab sebentar
     // tidak perlu mengambil 500 pesan lagi, pesan baru tetap masuk lewat Realtime.
@@ -572,14 +590,25 @@ export default function LiveChatWidget({
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [riderId, loadAllMessages]);
+  }, [riderCredentials, loadAllMessages]);
 
+  // Pesan baru & perubahan (tanda dibaca) datang lewat Supabase Realtime Broadcast di saluran
+  // acak milik rider ini, dikirim trigger database broadcast_chat_message. Nama saluran hanya
+  // diberikan /api/chat setelah kunci rahasia rider dicek.
   useEffect(() => {
     const client = supabase;
-    if (!client || !isValidChatId(riderId)) return;
+    if (!client || !realtimeTopic || !isRiderChatId(riderId)) return;
 
-    const handleRealtimeInsert = (payload: { new: Record<string, unknown> }) => {
-      const incoming = payload.new as unknown as ChatMessage;
+    const readRecord = (payload: Record<string, unknown> | undefined) => {
+      const record = payload?.record as ChatMessage | undefined;
+      if (!record || !record.session_id) return null;
+      return record.sender_id === riderId || record.receiver_id === riderId
+        ? record
+        : null;
+    };
+
+    const handleRealtimeInsert = (payload: Record<string, unknown> | undefined) => {
+      const incoming = readRecord(payload);
       if (!incoming) return;
 
       setAllMessages((prev) => mergeRealtimeChatMessage(prev, incoming));
@@ -603,84 +632,63 @@ export default function LiveChatWidget({
       }
     };
 
-    const handleRealtimeUpdate = (payload: { new: Record<string, unknown> }) => {
-      const updated = payload.new as unknown as ChatMessage;
+    const handleRealtimeUpdate = (payload: Record<string, unknown> | undefined) => {
+      const updated = readRecord(payload);
       if (!updated) return;
       setAllMessages((prev) => mergeRealtimeChatMessage(prev, updated));
     };
 
-    // Unique topic per mount: supabase-js returns an existing channel with the same
-    // topic, and removeChannel() is async. Reusing the topic after a remount (page
-    // navigation, StrictMode) attached the new listeners to the channel that was
-    // being closed, so realtime silently stopped and no new-message alert appeared.
-    const channelSuffix = Math.random().toString(36).slice(2, 10);
-    const channel = client
-      .channel(`carifoto-live-chat-${riderId}-${channelSuffix}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "messages",
-          filter: `receiver_id=eq.${riderId}`,
-        },
-        handleRealtimeInsert,
-      )
-      // Pesan yang dikirim rider sendiri tidak perlu langganan INSERT sender_id: hasil insert sudah
-      // dikembalikan server dan langsung digabung (sendMessage). UPDATE sender_id tetap dipakai
-      // untuk tanda "dibaca" dari fotografer.
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "messages",
-          filter: `sender_id=eq.${riderId}`,
-        },
-        handleRealtimeUpdate,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "messages",
-          filter: `receiver_id=eq.${riderId}`,
-        },
-        handleRealtimeUpdate,
-      )
-      .subscribe((status) => {
-        setIsRealtimeLive(status === "SUBSCRIBED");
-      });
+    // supabase-js mengembalikan channel lama bila topiknya sama, dan removeChannel() berjalan
+    // async. Setelah remount (pindah halaman, StrictMode) listener baru bisa menempel ke channel
+    // yang sedang ditutup sehingga realtime diam-diam mati. Sisa channel dibuang dulu.
+    let channel: ReturnType<typeof client.channel> | null = null;
+    let isCancelled = false;
+    (async () => {
+      const leftover = client
+        .getChannels()
+        .find((item) => item.topic === `realtime:${realtimeTopic}`);
+      if (leftover) await client.removeChannel(leftover);
+      if (isCancelled) return;
+      channel = client
+        .channel(realtimeTopic)
+        .on("broadcast", { event: "INSERT" }, ({ payload }) =>
+          handleRealtimeInsert(payload),
+        )
+        .on("broadcast", { event: "UPDATE" }, ({ payload }) =>
+          handleRealtimeUpdate(payload),
+        )
+        .subscribe((status) => {
+          setIsRealtimeLive(status === "SUBSCRIBED");
+        });
+    })();
 
     return () => {
+      isCancelled = true;
       setIsRealtimeLive(false);
-      client.removeChannel(channel);
+      if (channel) void client.removeChannel(channel);
     };
-  }, [riderId, markSessionRead]);
+  }, [realtimeTopic, riderId, markSessionRead]);
 
   // Fallback when realtime is down (blocked websocket, flaky mobile network):
   // poll so new photographer replies still show up as unread. Every 2 minutes and only while
   // the tab is visible (was 20 s, a large share of the messages SELECT load).
   useEffect(() => {
-    if (!isValidChatId(riderId) || isRealtimeLive) return;
+    if (!riderCredentials || isRealtimeLive) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadAllMessages(true);
       }
     }, 120000);
     return () => window.clearInterval(timer);
-  }, [riderId, isRealtimeLive, loadAllMessages]);
+  }, [riderCredentials, isRealtimeLive, loadAllMessages]);
 
-  // Mark incoming photographer messages as read in Supabase when rider views the thread
+  // Tandai pesan fotografer sudah dibaca (lewat server) saat rider membuka percakapannya
   useEffect(() => {
-    const client = supabase;
     if (
-      !client ||
+      !riderCredentials ||
       !isOpen ||
       viewMode !== "chat" ||
-      !effectiveSession ||
-      !isValidChatId(riderId)
+      !effectiveSession
     ) {
       return;
     }
@@ -706,17 +714,8 @@ export default function LiveChatWidget({
     if (unreadIncomingIds.length === 0) return;
     const idKeySet = new Set(unreadIncomingIds.map((id) => String(id)));
 
-    client
-      .from("messages")
-      .update({ is_read: true })
-      .in("id", unreadIncomingIds)
-      .eq("receiver_id", riderId)
-      .eq("sender_type", "PHOTOGRAPHER")
-      .then(({ error }) => {
-        if (error) {
-          console.error("Gagal memperbarui status baca pesan:", error);
-          return;
-        }
+    markRiderMessagesRead(riderCredentials, unreadIncomingIds)
+      .then(() => {
         setAllMessages((prev) =>
           prev.map((item) =>
             item.id !== undefined && idKeySet.has(String(item.id))
@@ -724,8 +723,20 @@ export default function LiveChatWidget({
               : item,
           ),
         );
+      })
+      .catch((error) => {
+        if (handleChatApiError(error)) return;
+        console.error("Gagal memperbarui status baca pesan:", error);
       });
-  }, [isOpen, viewMode, effectiveSession, riderId, threadMessages]);
+  }, [
+    isOpen,
+    viewMode,
+    effectiveSession,
+    riderId,
+    riderCredentials,
+    threadMessages,
+    handleChatApiError,
+  ]);
 
   useEffect(() => {
     let rafOuter = 0;
@@ -869,15 +880,11 @@ export default function LiveChatWidget({
 
   async function handleSendMessage(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    if (!supabase) {
-      setChatError("Supabase belum dikonfigurasi.");
-      return;
-    }
     if (!effectiveSession) {
       setChatError("Pilih sesi fotografer terlebih dahulu.");
       return;
     }
-    if (!isValidChatId(riderId)) {
+    if (!riderCredentials) {
       setChatError("Identitas sesi chat belum siap. Coba muat ulang.");
       return;
     }
@@ -888,10 +895,6 @@ export default function LiveChatWidget({
 
     const cleanName = riderName.trim() || "Rider";
     saveStoredRiderName(cleanName);
-
-    const lastPhotographerReply = [...threadMessages]
-      .reverse()
-      .find((m) => m.sender_type === "PHOTOGRAPHER" && Boolean(m.sender_id));
 
     const prevPhotoUrl = attachedPhotoUrl;
     const prevPhotoCount = attachedPhotoCount;
@@ -920,10 +923,9 @@ export default function LiveChatWidget({
         sender_type: "RIDER",
         sender_name: cleanName,
         sender_id: riderId,
-        // The browser never gets the session owner's account. The database fills in the
-        // real receiver from the session (trigger fill_rider_message_receiver), and the app
-        // also accepts "PHOTOGRAPHER" for messages on sessions the photographer owns.
-        receiver_id: lastPhotographerReply?.sender_id || "PHOTOGRAPHER",
+        // Hanya untuk gelembung sementara. Server yang menyimpan pesan, dan database mengisi
+        // penerima sebenarnya dari pemilik sesi (trigger fill_rider_message_receiver).
+        receiver_id: "PHOTOGRAPHER",
         message_text:
           trimmedText ||
           (uploadedFilename
@@ -947,22 +949,26 @@ export default function LiveChatWidget({
       setAttachedPhotoCount(0);
       setPendingImageFile(null);
 
-      const { data, error } = await supabase
-        .from("messages")
-        .insert(outgoingPayload)
-        .select(MESSAGE_SELECT_COLUMNS)
-        .single();
-
-      if (error) throw error;
+      // Server juga meminta chat-push mengirim notifikasi ke HP fotografer.
+      const { message: saved } = await sendRiderMessage(riderCredentials, {
+        sessionId: effectiveSession.id,
+        senderName: outgoingPayload.sender_name,
+        messageText: outgoingPayload.message_text,
+        photoUrl: outgoingPayload.photo_url,
+      });
       trackEvent("live_chat_kirim", { dengan_foto: Boolean(pendingImageFile || attachedPhotoUrl) });
-      if (data) {
+      if (saved) {
+        // Gelembung sementara diganti pesan asli dari server.
         setAllMessages((prev) =>
-          mergeRealtimeChatMessage(prev, data as ChatMessage),
+          mergeRealtimeChatMessage(
+            prev.filter((item) => item.id !== tempId),
+            saved,
+          ),
         );
-        notifyPhotographer(Number((data as ChatMessage).id));
       }
     } catch (err) {
       console.error("Gagal mengirim pesan Live Chat:", err);
+      handleChatApiError(err);
       if (tempId) {
         setAllMessages((prev) => prev.filter((item) => item.id !== tempId));
       }

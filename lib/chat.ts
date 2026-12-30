@@ -9,11 +9,59 @@ import { buildWhatsAppMessage } from "./whatsapp";
 export const RIDER_ID_STORAGE_KEY = "carifoto_rider_sender_id";
 export const RIDER_NAME_STORAGE_KEY = "carifoto_rider_name";
 export const RIDER_READ_TIMESTAMPS_KEY = "carifoto_chat_read_at_v1";
+/** Kunci rahasia yang membuktikan ke /api/chat bahwa browser ini pemilik id rider-nya. Tidak pernah dikirim ke fotografer. */
+export const RIDER_SECRET_STORAGE_KEY = "carifoto_rider_secret";
 
 const SAFE_CHAT_ID_REGEX = /^[a-zA-Z0-9_-]{3,80}$/;
+const RIDER_SECRET_REGEX = /^[a-f0-9]{64}$/;
 
 export function isValidChatId(value?: string | null): value is string {
   return Boolean(value && SAFE_CHAT_ID_REGEX.test(value));
+}
+
+/**
+ * Id rider website selalu berawalan "rider_". Id fotografer (email atau nomor akun Google)
+ * tidak pernah lolos, jadi tidak bisa didaftarkan sebagai rider untuk membaca chat fotografer.
+ */
+export function isRiderChatId(value?: string | null): value is string {
+  return isValidChatId(value) && value.startsWith("rider_") && value.length > "rider_".length;
+}
+
+function generateRiderSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Kunci rahasia rider di browser ini, dibuat saat pertama dipakai. Kosong di server. */
+export function getOrCreateRiderSecret(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const existing = window.localStorage.getItem(RIDER_SECRET_STORAGE_KEY);
+    if (existing && RIDER_SECRET_REGEX.test(existing)) return existing;
+    const created = generateRiderSecret();
+    window.localStorage.setItem(RIDER_SECRET_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return generateRiderSecret();
+  }
+}
+
+/**
+ * Identitas chat baru. Dipakai saat server menyatakan id rider ini milik browser lain
+ * (kunci rahasianya tidak cocok) atau id-nya tidak sah: percakapan lama tetap di browser itu.
+ */
+export function resetRiderIdentity(): { riderId: string; riderSecret: string } {
+  const riderId = generateGuestRiderId();
+  const riderSecret = generateRiderSecret();
+  try {
+    window.localStorage.setItem(RIDER_ID_STORAGE_KEY, riderId);
+    window.localStorage.setItem(RIDER_SECRET_STORAGE_KEY, riderSecret);
+    window.localStorage.removeItem(RIDER_READ_TIMESTAMPS_KEY);
+  } catch {
+    // WebView terbatas: identitas baru berlaku selama halaman ini terbuka.
+  }
+  return { riderId, riderSecret };
 }
 
 export function generateGuestRiderId(): string {
@@ -34,7 +82,7 @@ export function getOrCreateGuestRiderId(): string {
   importRiderHandoffFromLocation();
   try {
     const existing = window.localStorage.getItem(RIDER_ID_STORAGE_KEY);
-    if (isValidChatId(existing)) return existing;
+    if (isRiderChatId(existing)) return existing;
     const created = generateGuestRiderId();
     window.localStorage.setItem(RIDER_ID_STORAGE_KEY, created);
     return created;

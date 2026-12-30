@@ -44,7 +44,9 @@ import {
   doesMessageBelongToThread,
   extractCopyablePaymentTargets,
   formatMessagePreviewText,
+  generateGuestRiderId,
   getChatMessageReadState,
+  isRiderChatId,
   isValidChatId,
   mergeRealtimeChatMessage,
   parseChatPhotoAttachment,
@@ -1191,4 +1193,17 @@ test("order message hour (Jam EXIF): hour folder, part subfolder, or photo EXIF 
   assert.equal(resolveOrderHourLabel({ folderNames: ["Sesi Pagi"] }), "Sesi Pagi");
   assert.equal(resolveOrderHourLabel({ folderNames: ["Sesi Pagi"], photoTimes: ["07:10"] }), "07.00 - 08.00");
   assert.equal(resolveOrderHourLabel({}), "");
+});
+
+test("isRiderChatId: hanya id rider website, bukan id fotografer", () => {
+  assert.equal(isRiderChatId(generateGuestRiderId()), true);
+  assert.equal(isRiderChatId("rider_abc123"), true);
+  // Id fotografer di pesan lama: email atau nomor akun Google
+  assert.equal(isRiderChatId("fotografer@gmail.com"), false);
+  assert.equal(isRiderChatId("123456789012345678901"), false);
+  assert.equal(isRiderChatId("PHOTOGRAPHER"), false);
+  assert.equal(isRiderChatId("rider_"), false);
+  assert.equal(isRiderChatId("rider_a b"), false);
+  assert.equal(isRiderChatId(""), false);
+  assert.equal(isRiderChatId(null), false);
 });
