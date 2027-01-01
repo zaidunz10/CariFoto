@@ -46,7 +46,7 @@ import {
   sessionFolderName,
   type AiTags,
 } from "./rules";
-import { activeRootFolder, activeSubFolders, type WmSettings } from "./settings";
+import { activeRootFolder, activeSubFolders, EXPORT_JPEG_QUALITY, type WmSettings } from "./settings";
 
 /** Foto yang diproses bersamaan. Lebih banyak tidak lebih cepat: yang lambat biasanya upload. */
 const PARALLEL_PHOTOS = 3;
@@ -307,7 +307,7 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
               },
               options.fontFamily,
             );
-            const jpeg = await canvasToJpeg(canvas, settings.jpegQuality);
+            const jpeg = await canvasToJpeg(canvas, EXPORT_JPEG_QUALITY);
             releaseCanvas(canvas);
 
             if (localDir) {

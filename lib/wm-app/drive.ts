@@ -275,13 +275,26 @@ export async function countImagesInFolderTree(getToken: TokenProvider, folderId:
   return count;
 }
 
-/** Email akun Google yang memberi izin Drive, untuk dicocokkan dengan akun login. */
-export async function fetchDriveAccountEmail(getToken: TokenProvider): Promise<string> {
-  const data = await driveRequest<{ user?: { emailAddress?: string } }>(
-    getToken,
-    `${DRIVE_API}/about?fields=user(emailAddress)`,
-  );
-  return String(data.user?.emailAddress ?? "").trim().toLowerCase();
+export interface DriveAccount {
+  /** Email akun Google yang memberi izin Drive, untuk dicocokkan dengan akun login. */
+  email: string;
+  /** Byte terpakai (Drive + Gmail + Foto). */
+  usage: number;
+  /** Batas byte; null kalau tanpa batas. */
+  limit: number | null;
+}
+
+export async function fetchDriveAccount(getToken: TokenProvider): Promise<DriveAccount> {
+  const data = await driveRequest<{
+    user?: { emailAddress?: string };
+    storageQuota?: { limit?: string; usage?: string };
+  }>(getToken, `${DRIVE_API}/about?fields=user(emailAddress),storageQuota(limit,usage)`);
+  const limit = Number(data.storageQuota?.limit);
+  return {
+    email: String(data.user?.emailAddress ?? "").trim().toLowerCase(),
+    usage: Math.max(0, Number(data.storageQuota?.usage) || 0),
+    limit: Number.isFinite(limit) && limit > 0 ? limit : null,
+  };
 }
 
 function sleep(ms: number) {

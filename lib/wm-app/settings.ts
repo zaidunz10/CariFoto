@@ -10,8 +10,8 @@ export interface WmSettings {
   showPart: boolean;
   startPartNumber: number;
   fileSuffix: string;
+  /** "Resolusi ekspor" di aplikasi. */
   resizePercent: number;
-  jpegQuality: number;
   showFilename: boolean;
   showTimestamp: boolean;
   /** Dipakai hanya kalau belum ada logo. */
@@ -38,7 +38,6 @@ export const DEFAULT_SETTINGS: WmSettings = {
   startPartNumber: 1,
   fileSuffix: "",
   resizePercent: 100,
-  jpegQuality: 85,
   showFilename: true,
   showTimestamp: true,
   watermarkText: "",
@@ -55,6 +54,9 @@ export const DEFAULT_SETTINGS: WmSettings = {
   whatsapp: "",
   instagram: "",
 };
+
+/** Kualitas JPEG hasil ekspor: di aplikasi tidak bisa diubah dan selalu 85. */
+export const EXPORT_JPEG_QUALITY = 85;
 
 export const SETTINGS_STORAGE_KEY = "wmpro_web_settings_v1";
 
@@ -98,7 +100,6 @@ export function normalizeSettings(raw: unknown): WmSettings {
     startPartNumber: int(src.startPartNumber, d.startPartNumber, 1, 999),
     fileSuffix: text(src.fileSuffix, d.fileSuffix, 30),
     resizePercent: int(src.resizePercent, d.resizePercent, 10, 100),
-    jpegQuality: int(src.jpegQuality, d.jpegQuality, 10, 100),
     showFilename: bool(src.showFilename, d.showFilename),
     showTimestamp: bool(src.showTimestamp, d.showTimestamp),
     watermarkText: text(src.watermarkText, d.watermarkText, 60),

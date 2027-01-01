@@ -261,9 +261,8 @@ export default function WatermarkPanel({
           )}
         </FieldGroup>
 
-        <FieldGroup title="Ukuran dan kualitas foto" note="Samakan dengan pengaturan di HP supaya hasilnya sama.">
-          <SliderField label="Ukuran foto" value={settings.resizePercent} min={10} max={100} step={1} format={(v) => `${v}%`} onChange={(v) => onChange({ resizePercent: v })} />
-          <SliderField label="Kualitas JPEG" value={settings.jpegQuality} min={10} max={100} step={1} format={(v) => `${v}`} onChange={(v) => onChange({ jpegQuality: v })} />
+        <FieldGroup title="Resolusi ekspor" note="Samakan dengan Resolusi ekspor di Pengaturan aplikasi HP supaya ukuran hasilnya sama.">
+          <SliderField label="Resolusi ekspor" value={settings.resizePercent} min={10} max={100} step={1} format={(v) => `${v}%`} onChange={(v) => onChange({ resizePercent: v })} />
         </FieldGroup>
       </div>
     </div>

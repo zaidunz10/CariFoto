@@ -259,6 +259,25 @@ export async function insertPhotoRows(rows: PhotoRow[]): Promise<number> {
   return saved;
 }
 
+/**
+ * Lokasi hunting yang pernah dipakai di sesi CariFoto (sama dengan "Database Lokasi Hunting" di aplikasi),
+ * yang paling sering dipakai lebih dulu. Huruf besar/kecil dianggap sama.
+ */
+export async function fetchLocationSuggestions(): Promise<string[]> {
+  const { data, error } = await db().from("sessions").select("location").limit(5000);
+  if (error) throw new AppApiError(error.message, 500);
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const row of data ?? []) {
+    const label = String(row.location ?? "").replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    const entry = counts.get(key);
+    if (entry) entry.count++;
+    else counts.set(key, { label, count: 1 });
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "id")).map((e) => e.label);
+}
+
 export async function updateSessionPhotoTotal(sessionId: number, total: number): Promise<void> {
   if (total <= 0) return;
   await db().from("sessions").update({ total_photos: total }).eq("id", sessionId);

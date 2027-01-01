@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { AppSession } from "@/lib/wm-app/api";
-import { fetchDriveAccountEmail } from "@/lib/wm-app/drive";
+import { fetchLocationSuggestions } from "@/lib/wm-app/api";
+import { fetchDriveAccount, type DriveAccount } from "@/lib/wm-app/drive";
 import { runExport, ExportStopError, type ExportProgress, type ExportResult } from "@/lib/wm-app/engine";
 import { DriveAuthError, type DriveTokenManager } from "@/lib/wm-app/google";
 import {
@@ -56,6 +57,8 @@ export default function ExportPanel({
   const [useAi, setUseAi] = useState(true);
   const [saveLocal, setSaveLocal] = useState(true);
   const [driveEmail, setDriveEmail] = useState("");
+  const [driveQuota, setDriveQuota] = useState<DriveAccount | null>(null);
+  const [locationSuggestions, setLocationSuggestions] = useState<string[] | null>(null);
   const [driveError, setDriveError] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [running, setRunning] = useState(false);
@@ -67,6 +70,21 @@ export default function ExportPanel({
   useEffect(() => {
     // <input webkitdirectory> untuk browser tanpa pemilih folder (atribut ini belum ada di tipe React).
     fallbackInputRef.current?.setAttribute("webkitdirectory", "");
+  }, []);
+
+  // Lokasi yang pernah dipakai di sesi CariFoto (sama dengan "Database Lokasi Hunting" di aplikasi).
+  useEffect(() => {
+    let cancelled = false;
+    fetchLocationSuggestions()
+      .then((list) => {
+        if (!cancelled) setLocationSuggestions(list);
+      })
+      .catch(() => {
+        if (!cancelled) setLocationSuggestions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Jangan sampai tab tertutup di tengah ekspor.
@@ -110,14 +128,18 @@ export default function ExportPanel({
     setDriveError("");
     try {
       await driveTokens.requestFromClick();
-      const email = await fetchDriveAccountEmail(driveTokens.getToken);
-      if (email && email !== session.email) {
+      const account = await fetchDriveAccount(driveTokens.getToken);
+      if (account.email && account.email !== session.email) {
         driveTokens.revoke();
         setDriveEmail("");
-        setDriveError(`Izin Drive diberikan dari akun ${email}, padahal login memakai ${session.email}. Pilih akun yang sama.`);
+        setDriveQuota(null);
+        setDriveError(
+          `Izin Drive diberikan dari akun ${account.email}, padahal login memakai ${session.email}. Pilih akun yang sama.`,
+        );
         return;
       }
-      setDriveEmail(email || session.email);
+      setDriveEmail(account.email || session.email);
+      setDriveQuota(account);
     } catch (error) {
       setDriveError(error instanceof Error ? error.message : "Google Drive belum terhubung.");
     } finally {
@@ -196,6 +218,12 @@ export default function ExportPanel({
       abortRef.current = null;
       setRunning(false);
       onExportFinished();
+      // Sisa penyimpanan Drive setelah unggah (tanpa membuka jendela izin kalau token sudah habis).
+      if (driveTokens.hasValidToken(10_000)) {
+        fetchDriveAccount(driveTokens.getToken)
+          .then(setDriveQuota)
+          .catch(() => undefined);
+      }
     }
   }
 
@@ -281,7 +309,7 @@ export default function ExportPanel({
 
         <section aria-labelledby="step-session" className="space-y-4">
           <StepTitle id="step-session" number={2} title="Sesi hunting" />
-          <TextField label="Lokasi" placeholder="Ciwidey" value={location} maxLength={60} required onChange={setLocation} />
+          <LocationField value={location} suggestions={locationSuggestions} disabled={running} onChange={setLocation} />
           <TextField label="Tanggal hunting" type="date" value={huntingDate} max={localDateString()} required onChange={setHuntingDate} />
           <p className="rounded-xl bg-white px-4 py-3 text-[14px] leading-relaxed text-ink-3 ring-1 ring-line">
             Masuk ke Google Drive: <span className="break-words font-semibold">{drivePath}</span>
@@ -329,9 +357,12 @@ export default function ExportPanel({
         <section aria-labelledby="step-drive">
           <StepTitle id="step-drive" number={3} title="Google Drive" />
           {driveConnected ? (
-            <p className="mt-2 text-[15px] text-ink">
-              Terhubung sebagai <span className="font-bold">{driveEmail}</span>.
-            </p>
+            <>
+              <p className="mt-2 text-[15px] text-ink">
+                Terhubung sebagai <span className="font-bold">{driveEmail}</span>.
+              </p>
+              {driveQuota && <DriveStorage quota={driveQuota} />}
+            </>
           ) : (
             <>
               <p className="mt-1 text-[14px] text-muted">
@@ -429,6 +460,97 @@ export default function ExportPanel({
         )}
 
         {result && !running && <ResultSummary result={result} />}
+      </div>
+    </div>
+  );
+}
+
+const gbFormat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const toGb = (bytes: number) => gbFormat.format(bytes / 1024 ** 3);
+
+/** Penyimpanan Google Drive (kuota akun Google: Drive, Gmail, dan Foto). */
+function DriveStorage({ quota }: { quota: DriveAccount }) {
+  if (quota.limit === null) {
+    return <p className="mt-2 text-[14px] text-muted">Penyimpanan terpakai {toGb(quota.usage)} GB (tanpa batas).</p>;
+  }
+  const free = Math.max(0, quota.limit - quota.usage);
+  const percent = Math.min(100, Math.round((quota.usage / quota.limit) * 100));
+  const almostFull = percent >= 90 || free < 1024 ** 3;
+  return (
+    <div className="mt-3">
+      <div className="flex items-baseline justify-between gap-3 text-[14px]">
+        <span className="text-muted">Penyimpanan Google Drive</span>
+        <span className={`font-bold tabular-nums ${almostFull ? "text-danger" : "text-ink"}`}>
+          {toGb(quota.usage)} dari {toGb(quota.limit)} GB
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Penyimpanan Google Drive terpakai"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="mt-2 h-2.5 overflow-hidden rounded-full bg-ink/10"
+      >
+        <div className={`h-full rounded-full ${almostFull ? "bg-danger" : "bg-ink"}`} style={{ width: `${percent}%` }} />
+      </div>
+      <p className={`mt-2 text-[14px] ${almostFull ? "font-semibold text-danger" : "text-muted"}`}>
+        Sisa {toGb(free)} GB
+        {almostFull ? ". Hampir penuh: kosongkan Drive dulu supaya unggahan tidak berhenti di tengah." : "."}
+      </p>
+    </div>
+  );
+}
+
+/** Lokasi hunting: ketik bebas, atau pilih lokasi yang pernah dipakai (sama dengan aplikasi). */
+function LocationField({
+  value,
+  suggestions,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  suggestions: string[] | null;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const query = value.trim().toLowerCase();
+  const matches = (suggestions ?? []).filter((item) => item.toLowerCase().includes(query)).slice(0, 6);
+  return (
+    <div>
+      <TextField label="Lokasi atau acara" placeholder="Ciwidey" value={value} maxLength={60} required onChange={onChange} />
+      <div className="mt-3">
+        <p id="lokasi-saran" className="text-[13.5px] font-semibold text-muted">
+          Lokasi yang pernah dipakai
+        </p>
+        {suggestions === null ? (
+          <p className="mt-2 text-[14px] text-muted">Memuat daftar lokasi...</p>
+        ) : matches.length === 0 ? (
+          <p className="mt-2 text-[14px] text-muted">
+            {suggestions.length === 0 ? "Belum ada daftar lokasi." : "Lokasi tidak ada di daftar, nama yang diketik akan dipakai."}
+          </p>
+        ) : (
+          <ul aria-labelledby="lokasi-saran" className="mt-2 flex flex-wrap gap-2">
+            {matches.map((item) => {
+              const selected = item.toLowerCase() === query;
+              return (
+                <li key={item}>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={selected}
+                    onClick={() => onChange(item)}
+                    className={`min-h-11 rounded-[10px] border-[1.5px] px-3.5 text-[15px] font-semibold transition-colors motion-reduce:transition-none disabled:opacity-50 ${
+                      selected ? "border-ink bg-ink text-white" : "border-line bg-white text-ink hover:border-ink"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );
