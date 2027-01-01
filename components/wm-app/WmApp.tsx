@@ -13,7 +13,7 @@ import {
   type AppSession,
   type PhotographerProfile,
 } from "@/lib/wm-app/api";
-import { DriveTokenManager, GOOGLE_WEB_CLIENT_ID, renderGoogleSignInButton, signOutGoogle } from "@/lib/wm-app/google";
+import { DriveTokenManager, renderGoogleSignInButton, signOutGoogle } from "@/lib/wm-app/google";
 import { deleteLogoBlob, loadLogoBlob, saveLogoBlob } from "@/lib/wm-app/logo-store";
 import { loadSettings, normalizeSettings, saveSettings, type WmSettings } from "@/lib/wm-app/settings";
 import ExportPanel from "./ExportPanel";
@@ -29,7 +29,7 @@ const TABS: Array<{ key: Tab; label: string }> = [
 ];
 const MAX_LOGO_BYTES = 15 * 1024 * 1024;
 
-export default function WmApp({ watermarkFont }: { watermarkFont: string }) {
+export default function WmApp({ watermarkFont, googleClientId }: { watermarkFont: string; googleClientId: string }) {
   // Dirender hanya di browser (WmAppLoader), jadi penyimpanan browser boleh dibaca langsung.
   const [session, setSession] = useState<AppSession | null>(() => loadAppSession());
   const [loginNotice, setLoginNotice] = useState("");
@@ -74,27 +74,36 @@ export default function WmApp({ watermarkFont }: { watermarkFont: string }) {
 
       <main className="mx-auto max-w-[1280px] px-4 pb-16 pt-6 sm:px-6 sm:pt-8">
         {session ? (
-          <Workspace session={session} watermarkFont={watermarkFont} onLoginExpired={logout} />
+          <Workspace session={session} googleClientId={googleClientId} watermarkFont={watermarkFont} onLoginExpired={logout} />
         ) : (
-          <LoginScreen notice={loginNotice} onLoggedIn={handleLoggedIn} />
+          <LoginScreen clientId={googleClientId} notice={loginNotice} onLoggedIn={handleLoggedIn} />
         )}
       </main>
     </div>
   );
 }
 
-const MISSING_CLIENT_ID = "Login Google belum disetel di website (NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID kosong).";
+const MISSING_CLIENT_ID =
+  "Login Google belum disetel di website: isi NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID di environment Hostinger, lalu deploy ulang.";
 
-function LoginScreen({ notice, onLoggedIn }: { notice: string; onLoggedIn: (session: AppSession) => void }) {
+function LoginScreen({
+  clientId,
+  notice,
+  onLoggedIn,
+}: {
+  clientId: string;
+  notice: string;
+  onLoggedIn: (session: AppSession) => void;
+}) {
   const buttonRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<{ status: "loading" | "ready" | "working" | "error"; message: string }>(() =>
-    GOOGLE_WEB_CLIENT_ID ? { status: "loading", message: "" } : { status: "error", message: MISSING_CLIENT_ID },
+    clientId ? { status: "loading", message: "" } : { status: "error", message: MISSING_CLIENT_ID },
   );
 
   useEffect(() => {
     const target = buttonRef.current;
-    if (!GOOGLE_WEB_CLIENT_ID || !target) return;
-    renderGoogleSignInButton(target, async (idToken) => {
+    if (!clientId || !target) return;
+    renderGoogleSignInButton(target, clientId, async (idToken) => {
       setState({ status: "working", message: "" });
       try {
         onLoggedIn(await exchangeGoogleIdToken(idToken));
@@ -104,7 +113,7 @@ function LoginScreen({ notice, onLoggedIn }: { notice: string; onLoggedIn: (sess
     })
       .then(() => setState((prev) => (prev.status === "loading" ? { status: "ready", message: "" } : prev)))
       .catch((error: Error) => setState({ status: "error", message: error.message }));
-  }, [onLoggedIn]);
+  }, [clientId, onLoggedIn]);
 
   return (
     <div className="mx-auto max-w-[560px] py-8 sm:py-14">
@@ -155,10 +164,12 @@ function LoginScreen({ notice, onLoggedIn }: { notice: string; onLoggedIn: (sess
 
 function Workspace({
   session,
+  googleClientId,
   watermarkFont,
   onLoginExpired,
 }: {
   session: AppSession;
+  googleClientId: string;
   watermarkFont: string;
   onLoginExpired: (notice?: string) => void;
 }) {
@@ -170,7 +181,10 @@ function Workspace({
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoError, setLogoError] = useState("");
   const [driveNeedsAuth, setDriveNeedsAuth] = useState(false);
-  const driveTokens = useMemo(() => new DriveTokenManager(session.email, setDriveNeedsAuth), [session.email]);
+  const driveTokens = useMemo(
+    () => new DriveTokenManager(googleClientId, session.email, setDriveNeedsAuth),
+    [googleClientId, session.email],
+  );
 
   const applyProfileResult = useCallback(
     (result: PhotographerProfile | Error) => {

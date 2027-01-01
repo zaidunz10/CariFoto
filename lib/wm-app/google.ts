@@ -2,7 +2,7 @@
 // - ID token: bukti login, ditukar ke token aplikasi lewat fungsi server app-session.
 // - Token akses Drive (izin drive.file, sama dengan aplikasi HP): berlaku ~1 jam, diminta lewat klik.
 
-export const GOOGLE_WEB_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? "").trim();
+// Client ID Google dibaca server saat halaman dibuka (app/app/page.tsx), lalu dikirim ke sini.
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const GIS_SRC = "https://accounts.google.com/gsi/client";
 
@@ -68,11 +68,12 @@ export function loadGoogleIdentity(): Promise<GoogleAccounts> {
 /** Menampilkan tombol "Login dengan Google". onCredential menerima ID token. */
 export async function renderGoogleSignInButton(
   parent: HTMLElement,
+  clientId: string,
   onCredential: (idToken: string) => void,
 ): Promise<void> {
   const accounts = await loadGoogleIdentity();
   accounts.id.initialize({
-    client_id: GOOGLE_WEB_CLIENT_ID,
+    client_id: clientId,
     callback: (response: GoogleCredentialResponse) => {
       if (response.credential) onCredential(response.credential);
     },
@@ -115,6 +116,7 @@ export class DriveTokenManager {
   private waiters: Array<(token: string) => void> = [];
 
   constructor(
+    private readonly clientId: string,
     private readonly loginHint: string,
     private readonly onNeedsAuth: (needed: boolean) => void,
   ) {}
@@ -130,7 +132,7 @@ export class DriveTokenManager {
     const token = await new Promise<string>((resolve, reject) => {
       this.pending = { resolve, reject };
       const client = accounts.oauth2.initTokenClient({
-        client_id: GOOGLE_WEB_CLIENT_ID,
+        client_id: this.clientId,
         scope: DRIVE_FILE_SCOPE,
         hint: this.loginHint,
         callback: (response: GoogleTokenResponse) => {
