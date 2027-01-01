@@ -1,7 +1,11 @@
 // Pengaturan Watermark Pro versi web. Nilai bawaan sama dengan aplikasi (UserPreferencesDataStore),
 // disimpan di browser (localStorage), bukan di server. Logo disimpan terpisah (lib/wm-app/logo-store.ts).
 
+/** "free" = Mode Gratis (API key Gemini sendiri), "paid" = API Berbayar (kredit). */
+export type AiMode = "free" | "paid";
+
 export interface WmSettings {
+  aiMode: AiMode;
   /** Folder induk di Google Drive. */
   rootFolder: string;
   /** Sub folder di bawah folder induk, berurutan. */
@@ -31,6 +35,8 @@ export interface WmSettings {
 }
 
 export const DEFAULT_SETTINGS: WmSettings = {
+  // Di web belum ada API key tersimpan, jadi bawaannya kredit; fotografer bisa pindah ke Mode Gratis.
+  aiMode: "paid",
   rootFolder: "Folder indux Mu",
   subFolders: [],
   maxPhotosPerFolder: 200,
@@ -93,6 +99,7 @@ export function normalizeSettings(raw: unknown): WmSettings {
     ? src.subFolders.filter((v): v is string => typeof v === "string").map((v) => v.slice(0, 80)).slice(0, 6)
     : d.subFolders;
   return {
+    aiMode: src.aiMode === "free" || src.aiMode === "paid" ? src.aiMode : d.aiMode,
     rootFolder: text(src.rootFolder, d.rootFolder, 80),
     subFolders,
     maxPhotosPerFolder: int(src.maxPhotosPerFolder, d.maxPhotosPerFolder, 1, 5000),

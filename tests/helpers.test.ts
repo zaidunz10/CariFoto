@@ -80,6 +80,9 @@ import {
   sortByFileName,
 } from "../lib/wm-app/rules";
 import { findEmbeddedJpegs, readRawMetadata } from "../lib/wm-app/raw";
+import { GeminiKeyPool, maskApiKey, normalizeGeminiKeys, type GeminiKey } from "../lib/wm-app/gemini-keys";
+import { buildGeminiScanPayload, extractGeminiContent, scanWithGemini } from "../lib/wm-app/gemini";
+import { VEHICLE_SCAN_PROMPT, VEHICLE_SCAN_PROMPT_GEMINI } from "../lib/wm-app/rules";
 import { rawExifDate, readExif } from "../lib/wm-app/exif";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../lib/wm-app/settings";
 
@@ -1489,4 +1492,81 @@ test("raw: nama hasil .jpg dan RAW+JPG tidak dobel", () => {
   ]);
   assert.deepEqual(picked.photos.map((f) => f.name), ["DSC_0009.arw", "IMG_0001.JPG", "IMG_0002.CR3"]);
   assert.equal(picked.rawTwinsSkipped, 1);
+});
+
+// ---- Mode Gratis (API key Gemini sendiri) ----
+
+test("gemini: key dipakai bergiliran, key kena limit 429 dilewati", () => {
+  const keys: GeminiKey[] = [
+    { id: "a", label: "A", apiKey: "AIzaA", isActive: true, isQuotaExceeded: false },
+    { id: "b", label: "B", apiKey: "AIzaB", isActive: false, isQuotaExceeded: false },
+    { id: "c", label: "C", apiKey: "AIzaC", isActive: true, isQuotaExceeded: false },
+    { id: "d", label: "D", apiKey: "AIzaD", isActive: true, isQuotaExceeded: true },
+  ];
+  const saved: GeminiKey[][] = [];
+  const pool = new GeminiKeyPool(keys, (next) => saved.push(next));
+  assert.deepEqual([pool.next()?.id, pool.next()?.id, pool.next()?.id], ["a", "c", "a"]);
+  pool.markQuotaExceeded("a");
+  assert.equal(pool.next()?.id, "c");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].find((k) => k.id === "a")?.isQuotaExceeded, true);
+  pool.markQuotaExceeded("c");
+  assert.equal(pool.hasAvailable(), false);
+  assert.equal(pool.next(), null);
+  // Daftar asli tidak berubah (disalin)
+  assert.equal(keys[0].isQuotaExceeded, false);
+});
+
+test("gemini: isi permintaan & jawaban sama dengan aplikasi", () => {
+  const body = buildGeminiScanPayload("QUJD");
+  assert.equal(body.contents[0].parts[0].inlineData?.data, "QUJD");
+  assert.equal(body.contents[0].parts[0].inlineData?.mimeType, "image/jpeg");
+  assert.equal(body.contents[0].parts[1].text, VEHICLE_SCAN_PROMPT_GEMINI);
+  assert.equal(body.generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(body.generationConfig.responseSchema.required, ["bike_model", "bike_color"]);
+  assert.ok(VEHICLE_SCAN_PROMPT_GEMINI.includes("\nExtract:\n"));
+  assert.ok(VEHICLE_SCAN_PROMPT.includes("\nExtract JSON object with properties:\n"));
+  const reply = JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"bike_model":"Beat","bike_color":"Putih"}' }] } }] });
+  assert.equal(extractGeminiContent(reply), '{"bike_model":"Beat","bike_color":"Putih"}');
+  assert.equal(extractGeminiContent("rusak"), null);
+});
+
+test("gemini: daftar key dari browser dibersihkan, key disamarkan", () => {
+  const keys = normalizeGeminiKeys([{ id: "x", apiKey: " AIzaSyAbcdefghijklmnop ", isActive: false }, { apiKey: "" }, "rusak", null]);
+  assert.equal(keys.length, 1);
+  assert.equal(keys[0].apiKey, "AIzaSyAbcdefghijklmnop");
+  assert.equal(keys[0].label, "Akun 1");
+  assert.equal(keys[0].isActive, false);
+  assert.equal(normalizeGeminiKeys("bukan array").length, 0);
+  assert.equal(maskApiKey("AIzaSyAbcdefghijklmnop"), "AIza…mnop");
+  assert.equal(normalizeSettings({ aiMode: "free" }).aiMode, "free");
+  assert.equal(normalizeSettings({ aiMode: "aneh" }).aiMode, "paid");
+});
+
+test("gemini: scan pindah key saat 429, tag terbaca dari key berikutnya", async () => {
+  const realFetch = globalThis.fetch;
+  const usedKeys: string[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: { headers?: Record<string, string> }) => {
+    const key = init?.headers?.["x-goog-api-key"] ?? "";
+    usedKeys.push(key);
+    if (key === "AIzaA") return new Response("{}", { status: 429 });
+    const text = '{"plate_number":"D 1234 ABC","bike_model":"Vario","bike_color":"Merah","jacket_color":null}';
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const pool = new GeminiKeyPool([
+      { id: "a", label: "A", apiKey: "AIzaA", isActive: true, isQuotaExceeded: false },
+      { id: "c", label: "C", apiKey: "AIzaC", isActive: true, isQuotaExceeded: false },
+    ]);
+    const tags = await scanWithGemini("QUJD", pool);
+    assert.deepEqual(tags, { plateNumber: "D 1234 ABC", bikeModel: "Vario", bikeColor: "Merah", jacketColor: null });
+    assert.deepEqual(usedKeys, ["AIzaA", "AIzaC"]);
+    assert.equal(pool.snapshot().find((k) => k.id === "a")?.isQuotaExceeded, true);
+    // Semua key habis: tidak ada scan, hasil kosong
+    const empty = new GeminiKeyPool([{ id: "a", label: "A", apiKey: "AIzaA", isActive: true, isQuotaExceeded: false }]);
+    assert.equal(await scanWithGemini("QUJD", empty), null);
+    assert.equal(empty.hasAvailable(), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

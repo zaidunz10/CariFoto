@@ -15,6 +15,7 @@ import {
   pickPhotoFolder,
   type PhotoFolder,
 } from "@/lib/wm-app/local-folder";
+import { GeminiKeyPool, isKeyAvailable, type GeminiKey } from "@/lib/wm-app/gemini-keys";
 import { ensureWatermarkFont } from "@/lib/wm-app/render";
 import { localDateString, parseHuntingDate, sessionFolderName } from "@/lib/wm-app/rules";
 import { activeRootFolder, activeSubFolders, type WmSettings } from "@/lib/wm-app/settings";
@@ -32,11 +33,17 @@ export default function ExportPanel({
   watermarkFont,
   driveTokens,
   driveNeedsAuth,
+  geminiKeys,
+  onGeminiKeysChange,
+  onOpenAiTab,
   onExportFinished,
   onLoginExpired,
 }: {
   session: AppSession;
   credits: number | null;
+  geminiKeys: GeminiKey[];
+  onGeminiKeysChange: (keys: GeminiKey[]) => void;
+  onOpenAiTab: () => void;
   settings: WmSettings;
   logo: ImageBitmap | null;
   watermarkFont: string;
@@ -98,8 +105,11 @@ export default function ExportPanel({
     return () => window.removeEventListener("beforeunload", warn);
   }, [running]);
 
+  const freeMode = settings.aiMode === "free";
   const hasCredits = (credits ?? 0) > 0;
-  const aiOn = useAi && hasCredits;
+  const activeKeyCount = geminiKeys.filter(isKeyAvailable).length;
+  const aiAvailable = freeMode ? activeKeyCount > 0 : hasCredits;
+  const aiOn = useAi && aiAvailable;
   const canSaveLocal = folder?.kind === "handle";
   const validDate = parseHuntingDate(huntingDate);
   const drivePath = [
@@ -204,6 +214,8 @@ export default function ExportPanel({
         isPublished,
         useAi: aiOn,
         credits: credits ?? 0,
+        // Tanda "Limit 429" ikut tersimpan, supaya terlihat di tab Kredit AI.
+        geminiPool: freeMode ? new GeminiKeyPool(geminiKeys, onGeminiKeysChange) : null,
         getDriveToken: driveTokens.getToken,
         signal: controller.signal,
         onProgress: setProgress,
@@ -324,17 +336,28 @@ export default function ExportPanel({
           <SwitchField
             label="Scan motor dengan AI"
             hint={
-              hasCredits
-                ? `Kredit terpotong 1 per foto yang berhasil dikenali. Sisa ${numberFormat.format(credits ?? 0)} kredit.`
-                : credits === null
-                  ? "Membaca sisa kredit..."
-                  : "Kredit AI habis, foto tetap diunggah tanpa tag AI."
+              freeMode
+                ? activeKeyCount > 0
+                  ? `Mode Gratis: memakai ${numberFormat.format(activeKeyCount)} API key Gemini milikmu, tidak memotong kredit.`
+                  : "Mode Gratis: belum ada API key Gemini yang aktif, foto diunggah tanpa tag AI."
+                : hasCredits
+                  ? `API Berbayar: kredit terpotong 1 per foto yang berhasil dikenali. Sisa ${numberFormat.format(credits ?? 0)} kredit.`
+                  : credits === null
+                    ? "Membaca sisa kredit..."
+                    : "Kredit AI habis, foto tetap diunggah tanpa tag AI."
             }
             checked={aiOn}
-            disabled={running || !hasCredits}
+            disabled={running || !aiAvailable}
             onChange={setUseAi}
           />
-          {credits === 0 && (
+          <button
+            type="button"
+            onClick={onOpenAiTab}
+            className="min-h-11 rounded-md px-1 text-left text-[14px] font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3"
+          >
+            {freeMode ? "Atur API key atau pindah ke API Berbayar" : "Pindah ke Mode Gratis (API key Gemini sendiri)"}
+          </button>
+          {!freeMode && credits === 0 && (
             <p className="text-[14px] text-muted">
               Isi kredit di{" "}
               <Link href="/topup" className="font-bold text-ink underline decoration-2 underline-offset-4">
@@ -441,8 +464,13 @@ export default function ExportPanel({
               <Row label="Diunggah ke Drive" value={numberFormat.format(progress.uploaded)} />
               <Row label="Sudah ada di Drive (dilewati)" value={numberFormat.format(progress.alreadyOnDrive)} />
               {aiOn && <Row label="Dikenali AI" value={numberFormat.format(progress.aiTagged)} />}
-              {aiOn && <Row label="Tidak dikenali AI (tidak memotong kredit)" value={numberFormat.format(progress.aiUntagged)} />}
-              {aiOn && <Row label="Kredit terpakai" value={numberFormat.format(progress.creditsUsed)} />}
+              {aiOn && (
+                <Row
+                  label={freeMode ? "Tidak dikenali AI" : "Tidak dikenali AI (tidak memotong kredit)"}
+                  value={numberFormat.format(progress.aiUntagged)}
+                />
+              )}
+              {aiOn && !freeMode && <Row label="Kredit terpakai" value={numberFormat.format(progress.creditsUsed)} />}
               {progress.failed > 0 && <Row label="Gagal" value={numberFormat.format(progress.failed)} danger />}
             </dl>
             {running && (
@@ -589,6 +617,12 @@ function ResultSummary({ result }: { result: ExportResult }) {
           {numberFormat.format(result.uploaded)} foto diunggah ke Google Drive
           {result.alreadyOnDrive > 0 ? `, ${numberFormat.format(result.alreadyOnDrive)} sudah ada sebelumnya` : ""}.
           {result.failed > 0 ? ` ${numberFormat.format(result.failed)} foto gagal, daftarnya di bawah.` : ""}
+        </Notice>
+      )}
+      {result.aiStoppedNoKeys && (
+        <Notice tone="warn">
+          Semua API key Gemini kena batas kuota harian di tengah ekspor. Sisa foto tetap diunggah, tapi tanpa tag AI.
+          Tambah key lain atau pakai API Berbayar di tab Kredit AI.
         </Notice>
       )}
       {result.aiStoppedNoCredits && (

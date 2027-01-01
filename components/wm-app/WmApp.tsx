@@ -14,17 +14,20 @@ import {
   type PhotographerProfile,
 } from "@/lib/wm-app/api";
 import { DriveTokenManager, renderGoogleSignInButton, signOutGoogle } from "@/lib/wm-app/google";
+import { loadGeminiKeys, saveGeminiKeys, type GeminiKey } from "@/lib/wm-app/gemini-keys";
 import { deleteLogoBlob, loadLogoBlob, saveLogoBlob } from "@/lib/wm-app/logo-store";
 import { loadSettings, normalizeSettings, saveSettings, type WmSettings } from "@/lib/wm-app/settings";
+import CreditPanel from "./CreditPanel";
 import ExportPanel from "./ExportPanel";
 import { Notice } from "./fields";
 import FolderPanel from "./FolderPanel";
 import WatermarkPanel from "./WatermarkPanel";
 
-type Tab = "export" | "watermark" | "folder";
+type Tab = "export" | "watermark" | "ai" | "folder";
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: "export", label: "Ekspor" },
   { key: "watermark", label: "Watermark" },
+  { key: "ai", label: "Kredit AI" },
   { key: "folder", label: "Folder dan sesi" },
 ];
 const MAX_LOGO_BYTES = 15 * 1024 * 1024;
@@ -181,6 +184,11 @@ function Workspace({
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoError, setLogoError] = useState("");
   const [driveNeedsAuth, setDriveNeedsAuth] = useState(false);
+  const [geminiKeys, setGeminiKeys] = useState<GeminiKey[]>(() => loadGeminiKeys());
+  const updateGeminiKeys = useCallback((keys: GeminiKey[]) => {
+    saveGeminiKeys(keys);
+    setGeminiKeys(keys);
+  }, []);
   const driveTokens = useMemo(
     () => new DriveTokenManager(googleClientId, session.email, setDriveNeedsAuth),
     [googleClientId, session.email],
@@ -283,7 +291,9 @@ function Workspace({
           </h1>
           <p className="mt-1 text-[15px] text-muted">
             {profile
-              ? `Sisa kredit AI: ${new Intl.NumberFormat("id-ID").format(profile.credits)}`
+              ? settings.aiMode === "free"
+                ? `Mode AI: Gratis (API key sendiri) · sisa kredit ${new Intl.NumberFormat("id-ID").format(profile.credits)}`
+                : `Mode AI: API Berbayar · sisa kredit ${new Intl.NumberFormat("id-ID").format(profile.credits)}`
               : profileError
                 ? "Sisa kredit belum terbaca."
                 : "Membaca data akun..."}
@@ -351,6 +361,9 @@ function Workspace({
           watermarkFont={watermarkFont}
           driveTokens={driveTokens}
           driveNeedsAuth={driveNeedsAuth}
+          geminiKeys={geminiKeys}
+          onGeminiKeysChange={updateGeminiKeys}
+          onOpenAiTab={() => setTab("ai")}
           onExportFinished={refreshProfile}
           onLoginExpired={(message) => onLoginExpired(message)}
         />
@@ -366,6 +379,18 @@ function Workspace({
             onPickLogo={pickLogo}
             onRemoveLogo={removeLogo}
             watermarkFont={watermarkFont}
+          />
+        </div>
+      )}
+      {tab === "ai" && (
+        <div id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" className="pt-8">
+          <CreditPanel
+            email={session.email}
+            credits={profile ? profile.credits : null}
+            aiMode={settings.aiMode}
+            onAiModeChange={(aiMode) => updateSettings({ aiMode })}
+            keys={geminiKeys}
+            onKeysChange={updateGeminiKeys}
           />
         </div>
       )}

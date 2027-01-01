@@ -33,6 +33,8 @@ import {
   type PhotoFolder,
   type SourcePhoto,
 } from "./local-folder";
+import { scanWithGemini } from "./gemini";
+import type { GeminiKeyPool } from "./gemini-keys";
 import { canvasToAiBase64, canvasToJpeg, drawWatermark } from "./render";
 import { decodePhoto, readPhotoDate, SMALL_RAW_PREVIEW } from "./source";
 import {
@@ -64,6 +66,8 @@ export interface ExportOptions {
   isPublished: boolean;
   useAi: boolean;
   credits: number;
+  /** Mode Gratis: key Gemini milik fotografer (null = API Berbayar / kredit). */
+  geminiPool: GeminiKeyPool | null;
   getDriveToken: TokenProvider;
   signal: AbortSignal;
   onProgress: (progress: ExportProgress) => void;
@@ -101,6 +105,8 @@ export interface ExportResult extends ExportProgress {
   /** File RAW yang JPEG bawaannya kecil (hasil lebih kecil dari RAW aslinya). */
   rawSmallPreviews: number;
   aiStoppedNoCredits: boolean;
+  /** Mode Gratis: semua API key Gemini kena batas kuota di tengah ekspor. */
+  aiStoppedNoKeys: boolean;
   cancelled: boolean;
 }
 
@@ -145,6 +151,7 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
   let localSaveFailed = false;
   let outOfCredits = false;
   let rawSmallPreviews = 0;
+  let keysExhausted = false;
   let sessionId = 0;
   let driveLink = "";
   const folderName = sessionFolderName(options.huntingDate, options.location);
@@ -161,6 +168,7 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
     localSaveFailed,
     rawSmallPreviews,
     aiStoppedNoCredits: outOfCredits,
+    aiStoppedNoKeys: keysExhausted,
     cancelled,
   });
   const token: TokenProvider = (rejected) => raceAbort(options.getDriveToken(rejected), signal);
@@ -192,7 +200,8 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
     // 3. Sesi CariFoto untuk folder ini: pakai yang sudah ada, hidupkan lagi yang terhapus, atau buat baru.
     emit({ message: "Menyiapkan sesi CariFoto..." });
     sessionId = await resolveSession(options, driveLink);
-    const aiActive = options.useAi && options.credits > 0;
+    const freeMode = options.geminiPool !== null;
+    const aiActive = options.useAi && (freeMode ? options.geminiPool!.hasAvailable() : options.credits > 0);
     const recordedNames = aiActive ? await fetchSessionPhotoNames(sessionId).catch(() => new Set<string>()) : new Set<string>();
 
     const outputRoot =
@@ -284,7 +293,15 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
             throwIfCancelled(signal);
 
             let tags: AiTags | null = null;
-            if (aiActive && !outOfCredits) {
+            if (aiActive && freeMode && options.geminiPool!.hasAvailable()) {
+              // Mode Gratis: key Gemini milik fotografer, tanpa kredit.
+              tags = await scanWithGemini(await canvasToAiBase64(canvas), options.geminiPool!);
+              if (!options.geminiPool!.hasAvailable()) keysExhausted = true;
+              emit({
+                aiTagged: progress.aiTagged + (tags ? 1 : 0),
+                aiUntagged: progress.aiUntagged + (tags ? 0 : 1),
+              });
+            } else if (aiActive && !freeMode && !outOfCredits) {
               const scan = await scanVehiclePhoto(session, await canvasToAiBase64(canvas));
               if (scan.outOfCredits) outOfCredits = true;
               tags = scan.tags;

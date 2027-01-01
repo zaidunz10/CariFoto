@@ -372,17 +372,25 @@ export function parseAiTags(rawText: string): AiTags | null {
 }
 
 /** Instruksi scan yang sama dengan aplikasi (GeminiPhotoAnalyzer.buildVehicleAnalysisPrompt). */
-export const VEHICLE_SCAN_PROMPT = [
-  "You are an expert AI vehicle and license plate analyst for Indonesian automotive events.",
-  "Analyze this single photo of a vehicle/motorcycle.",
-  "Achieve maximum precision (>90% accuracy) by examining body shape, headlamps, badges, and text carefully.",
-  "",
-  "Extract JSON object with properties:",
-  "1. plate_number: Read Indonesian vehicle license plate characters with high precision. Format strictly as [Region Code][Space][Numbers][Space][Series Letters] (e.g. 'D 6420 ZDO', 'B 1234 XYZ'). If digits or letters are blurry or unreadable, return null. Do NOT guess.",
-  "2. bike_model: Identify the correct vehicle model name as a simple, general parent name (e.g. 'Beat', 'Vario', 'Scoopy', 'PCX', 'ADV', 'Nmax', 'Aerox', 'Xmax', 'Mio', 'Vespa', 'Ninja', 'CBR', 'R15', 'Satria', 'Xenia', 'Avanza', 'Harley-Davidson'). Do NOT include sub-trims (e.g. no 'Beat Street' -> use 'Beat').",
-  "3. bike_color: Dominant vehicle body color chosen strictly from: [Hitam, Putih, Abu-abu, Merah, Biru, Hijau, Kuning, Oranye, Ungu, Pink].",
-  "4. jacket_color: Dominant color of the rider's jacket chosen strictly from: [Hitam, Putih, Abu-abu, Merah, Biru, Hijau, Kuning, Oranye, Ungu, Pink] or null if rider is absent.",
-].join("\n");
+function vehicleScanPrompt(header: string): string {
+  return [
+    "You are an expert AI vehicle and license plate analyst for Indonesian automotive events.",
+    "Analyze this single photo of a vehicle/motorcycle.",
+    "Achieve maximum precision (>90% accuracy) by examining body shape, headlamps, badges, and text carefully.",
+    "",
+    header,
+    "1. plate_number: Read Indonesian vehicle license plate characters with high precision. Format strictly as [Region Code][Space][Numbers][Space][Series Letters] (e.g. 'D 6420 ZDO', 'B 1234 XYZ'). If digits or letters are blurry or unreadable, return null. Do NOT guess.",
+    "2. bike_model: Identify the correct vehicle model name as a simple, general parent name (e.g. 'Beat', 'Vario', 'Scoopy', 'PCX', 'ADV', 'Nmax', 'Aerox', 'Xmax', 'Mio', 'Vespa', 'Ninja', 'CBR', 'R15', 'Satria', 'Xenia', 'Avanza', 'Harley-Davidson'). Do NOT include sub-trims (e.g. no 'Beat Street' -> use 'Beat').",
+    "3. bike_color: Dominant vehicle body color chosen strictly from: [Hitam, Putih, Abu-abu, Merah, Biru, Hijau, Kuning, Oranye, Ungu, Pink].",
+    "4. jacket_color: Dominant color of the rider's jacket chosen strictly from: [Hitam, Putih, Abu-abu, Merah, Biru, Hijau, Kuning, Oranye, Ungu, Pink] or null if rider is absent.",
+  ].join("\n");
+}
+
+/** Mode berbayar (kredit, lewat server openrouter-scan). */
+export const VEHICLE_SCAN_PROMPT = vehicleScanPrompt("Extract JSON object with properties:");
+
+/** Mode gratis (API key Gemini milik fotografer). */
+export const VEHICLE_SCAN_PROMPT_GEMINI = vehicleScanPrompt("Extract:");
 
 /** Folder Drive "https://drive.google.com/drive/folders/<id>" -> id. */
 export function driveFolderIdFromLink(link: string | null | undefined): string | null {
