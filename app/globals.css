@@ -263,3 +263,18 @@ body {
     transform: none !important;
   }
 }
+
+/* ===== Halaman fotografer /app (Watermark Pro di komputer) =====
+   Tanda bisa diklik untuk semua kontrol, dan slider yang jelas terlihat di atas kertas. */
+@layer base {
+  .wm-app :is(button, summary, select, label[for], [role="tab"], [role="switch"], input[type="range"], input[type="checkbox"]):not(:disabled) {
+    cursor: pointer;
+  }
+  .wm-app :is(button, input, select):disabled {
+    cursor: not-allowed;
+  }
+}
+
+.wm-range {
+  accent-color: var(--color-ink);
+}

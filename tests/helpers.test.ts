@@ -62,6 +62,26 @@ import {
   formatSessionDayDate,
   normalizeWhatsAppNumber,
 } from "../lib/whatsapp";
+import {
+  buildAiSourceKey,
+  buildBatchPlans,
+  computeExportSize,
+  computeScaledDimensions,
+  driveFolderIdFromLink,
+  extractOpenRouterContent,
+  formatExifDisplayDate,
+  generateOutputFileName,
+  parseAiTags,
+  parseExifHourAndTime,
+  parseHuntingDate,
+  resolveOutputNames,
+  selectSourcePhotos,
+  sessionFolderName,
+  sortByFileName,
+} from "../lib/wm-app/rules";
+import { findEmbeddedJpegs, readRawMetadata } from "../lib/wm-app/raw";
+import { rawExifDate, readExif } from "../lib/wm-app/exif";
+import { DEFAULT_SETTINGS, normalizeSettings } from "../lib/wm-app/settings";
 
 test("extractFolderId handles URLs with query params, account index, and raw IDs", () => {
   assert.equal(
@@ -1206,4 +1226,267 @@ test("isRiderChatId: hanya id rider website, bukan id fotografer", () => {
   assert.equal(isRiderChatId("rider_a b"), false);
   assert.equal(isRiderChatId(""), false);
   assert.equal(isRiderChatId(null), false);
+});
+
+// ---- Watermark Pro web (/app): aturan yang harus sama dengan aplikasi Android ----
+
+test("wm-app: folder jam dan waktu dari EXIF", () => {
+  assert.deepEqual(parseExifHourAndTime("2026:12:30 08:48:49", 0), {
+    hourFolder: "08.00 - 09.00",
+    exifTime: "08:48:49",
+  });
+  assert.equal(parseExifHourAndTime("2026:12:30 23:10:00", 0).hourFolder, "23.00 - 00.00");
+  // Tanpa EXIF: jam dari waktu file diubah (zona waktu komputer)
+  const modified = new Date(2026, 11, 30, 14, 5, 9).getTime();
+  assert.deepEqual(parseExifHourAndTime(null, modified), { hourFolder: "14.00 - 15.00", exifTime: "14:05:09" });
+  assert.equal(parseExifHourAndTime("2026:12:30 99:00:00", modified).hourFolder, "14.00 - 15.00");
+});
+
+test("wm-app: pembagian per jam dan part", () => {
+  const byHour = new Map<string, number[]>([
+    ["09.00 - 10.00", [1, 2, 3, 4, 5]],
+    ["08.00 - 09.00", [6, 7, 8]],
+  ]);
+  const plans = buildBatchPlans(byHour, 2, true, 1);
+  assert.deepEqual(
+    plans.map((p) => [p.batchNumber, p.totalBatches, p.hourFolder, p.partFolderName, p.items.length]),
+    [
+      [1, 5, "08.00 - 09.00", "part 1", 2],
+      [2, 5, "08.00 - 09.00", "part 2", 1],
+      [3, 5, "09.00 - 10.00", "part 1", 2],
+      [4, 5, "09.00 - 10.00", "part 2", 2],
+      [5, 5, "09.00 - 10.00", "part 3", 1],
+    ],
+  );
+  assert.equal(plans[0].watermarkPartName, "08.00 - 09.00 / part 1");
+  const noPart = buildBatchPlans(byHour, 200, false, 3);
+  assert.equal(noPart.length, 2);
+  assert.equal(noPart[0].partFolderName, null);
+  assert.equal(noPart[0].watermarkPartName, "08.00 - 09.00");
+  assert.equal(buildBatchPlans(byHour, 200, true, 3)[0].partFolderName, "part 3");
+});
+
+test("wm-app: nama file hasil, akhiran, dan urutan", () => {
+  assert.equal(generateOutputFileName("IMG_0001.JPG", "ZLF"), "IMG_0001_ZLF.JPG");
+  assert.equal(generateOutputFileName("IMG_0001.jpg", ""), "IMG_0001.jpg");
+  assert.equal(generateOutputFileName("", ""), "image.jpg");
+  assert.deepEqual(
+    sortByFileName([{ name: "img_0010.jpg" }, { name: "IMG_0002.jpg" }, { name: "DSC_0001.jpg" }]).map((f) => f.name),
+    ["DSC_0001.jpg", "IMG_0002.jpg", "img_0010.jpg"],
+  );
+});
+
+test("wm-app: nama sama tapi foto beda diberi nomor", () => {
+  const a = buildAiSourceKey(100, "08:00:00");
+  const b = buildAiSourceKey(200, "09:00:00");
+  // Sudah ada tanpa catatan sidik (diunggah dari HP): dianggap foto yang sama
+  assert.deepEqual(resolveOutputNames(["IMG_1.jpg"], [a], new Set(["IMG_1.jpg"]), new Map()), ["IMG_1.jpg"]);
+  // Sidik sama: foto yang sama
+  assert.deepEqual(resolveOutputNames(["IMG_1.jpg"], [a], new Set(["IMG_1.jpg"]), new Map([["IMG_1.jpg", a]])), ["IMG_1.jpg"]);
+  // Sidik beda: nama baru
+  assert.deepEqual(resolveOutputNames(["IMG_1.jpg"], [b], new Set(["IMG_1.jpg"]), new Map([["IMG_1.jpg", a]])), ["IMG_1_2.jpg"]);
+  // Dua foto bernama sama di satu ekspor
+  assert.deepEqual(resolveOutputNames(["A.jpg", "A.jpg"], [a, b], new Set(), new Map()), ["A.jpg", "A_2.jpg"]);
+});
+
+test("wm-app: tanggal hunting dan nama folder sesi", () => {
+  assert.equal(parseHuntingDate("2026-12-07", "2026-12-30"), "2026-12-07");
+  assert.equal(parseHuntingDate("2026-12-31", "2026-12-30"), null);
+  assert.equal(parseHuntingDate("2026-02-30", "2026-12-30"), null);
+  assert.equal(parseHuntingDate("07-12-2026", "2026-12-30"), null);
+  assert.equal(sessionFolderName("2026-12-07", " Ciwidey / Lembang "), "2026-12-07 Ciwidey Lembang");
+  assert.equal(sessionFolderName("2026-12-07", "Kawah Putih..."), "2026-12-07 Kawah Putih");
+  assert.equal(sessionFolderName("2026-12-07", "  "), "2026-12-07");
+  assert.equal(sessionFolderName("2026-12-07", "x".repeat(120)).length, 80);
+});
+
+test("wm-app: ukuran hasil ekspor sama dengan aplikasi", () => {
+  assert.deepEqual(computeExportSize(6000, 4000, 30), { width: 900, height: 600 });
+  assert.deepEqual(computeExportSize(4000, 6000, 30), { width: 600, height: 900 });
+  assert.deepEqual(computeExportSize(6000, 4000, 100), { width: 6000, height: 4000 });
+  assert.deepEqual(computeExportSize(6000, 4000, 15), { width: 450, height: 300 });
+  assert.deepEqual(computeExportSize(1200, 800, 50), { width: 600, height: 400 });
+  assert.deepEqual(computeScaledDimensions(3000, 2000), { width: 1024, height: 682 });
+  assert.deepEqual(computeScaledDimensions(800, 600), { width: 800, height: 600 });
+});
+
+test("wm-app: teks tanggal EXIF di watermark", () => {
+  assert.equal(formatExifDisplayDate("2026:12:30 08:48:49"), "Rabu, 30 Desember 2026  08:48");
+  assert.equal(formatExifDisplayDate(" 2027:01:01 00:05:00 "), "Jumat, 1 Januari 2027  00:05");
+  assert.equal(formatExifDisplayDate("2026:02:30 08:00:00"), "");
+  assert.equal(formatExifDisplayDate("2026-12-30 08:48:49"), "");
+  assert.equal(formatExifDisplayDate(null), "");
+});
+
+test("wm-app: membaca jawaban scan AI", () => {
+  assert.deepEqual(
+    parseAiTags('```json\n{"plate_number":"D 1234 ABC","bike_model":"Vario","bike_color":null,"jacket_color":"null"}\n```'),
+    { plateNumber: "D 1234 ABC", bikeModel: "Vario", bikeColor: null, jacketColor: null },
+  );
+  assert.deepEqual(parseAiTags('Hasil: [{"bike_model":"Nmax","bike_color":"Hitam"}]'), {
+    plateNumber: null,
+    bikeModel: "Nmax",
+    bikeColor: "Hitam",
+    jacketColor: null,
+  });
+  assert.equal(parseAiTags('{"plate_number":null,"bike_model":""}'), null);
+  assert.equal(parseAiTags("maaf, tidak ada motor"), null);
+  assert.equal(extractOpenRouterContent('{"choices":[{"message":{"content":"{}"}}]}'), "{}");
+  assert.equal(extractOpenRouterContent("bukan json"), null);
+  assert.equal(driveFolderIdFromLink("https://drive.google.com/drive/folders/1AbC_d-9?usp=sharing"), "1AbC_d-9");
+});
+
+function buildTestJpeg(): ArrayBuffer {
+  // TIFF little-endian: IFD0 (Orientation, DateTime, pointer ExifIFD) lalu ExifIFD (DateTimeOriginal).
+  const date0 = "2026:12:30 07:00:00\0";
+  const dateOriginal = "2026:12:30 08:48:49\0";
+  const ifd0Offset = 8;
+  const ifd0Size = 2 + 3 * 12 + 4;
+  const exifIfdOffset = ifd0Offset + ifd0Size;
+  const exifIfdSize = 2 + 1 * 12 + 4;
+  const date0Offset = exifIfdOffset + exifIfdSize;
+  const dateOriginalOffset = date0Offset + date0.length;
+  const tiffLength = dateOriginalOffset + dateOriginal.length;
+  const tiff = new DataView(new ArrayBuffer(tiffLength));
+  tiff.setUint16(0, 0x4949);
+  tiff.setUint16(2, 42, true);
+  tiff.setUint32(4, ifd0Offset, true);
+  const entry = (at: number, tag: number, type: number, count: number, value: number, short = false) => {
+    tiff.setUint16(at, tag, true);
+    tiff.setUint16(at + 2, type, true);
+    tiff.setUint32(at + 4, count, true);
+    if (short) tiff.setUint16(at + 8, value, true);
+    else tiff.setUint32(at + 8, value, true);
+  };
+  tiff.setUint16(ifd0Offset, 3, true);
+  entry(ifd0Offset + 2, 0x0112, 3, 1, 6, true);
+  entry(ifd0Offset + 14, 0x0132, 2, date0.length, date0Offset);
+  entry(ifd0Offset + 26, 0x8769, 4, 1, exifIfdOffset);
+  tiff.setUint16(exifIfdOffset, 1, true);
+  entry(exifIfdOffset + 2, 0x9003, 2, dateOriginal.length, dateOriginalOffset);
+  for (let i = 0; i < date0.length; i++) tiff.setUint8(date0Offset + i, date0.charCodeAt(i));
+  for (let i = 0; i < dateOriginal.length; i++) tiff.setUint8(dateOriginalOffset + i, dateOriginal.charCodeAt(i));
+
+  const app1Length = 2 + 6 + tiffLength;
+  const bytes = new Uint8Array(2 + 2 + app1Length + 2);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 0xffd8);
+  view.setUint16(2, 0xffe1);
+  view.setUint16(4, app1Length);
+  bytes.set([0x45, 0x78, 0x69, 0x66, 0, 0], 6);
+  bytes.set(new Uint8Array(tiff.buffer), 12);
+  view.setUint16(12 + tiffLength, 0xffd9);
+  return bytes.buffer;
+}
+
+test("wm-app: membaca EXIF JPEG (orientasi & tanggal)", () => {
+  const exif = readExif(buildTestJpeg());
+  assert.equal(exif.orientation, 6);
+  assert.equal(exif.dateTime, "2026:12:30 07:00:00");
+  assert.equal(exif.dateTimeOriginal, "2026:12:30 08:48:49");
+  assert.equal(rawExifDate(exif), "2026:12:30 08:48:49");
+  const none = readExif(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer);
+  assert.equal(none.orientation, 1);
+  assert.equal(rawExifDate(none), null);
+  // File terpotong tidak boleh membuat error
+  assert.equal(rawExifDate(readExif(buildTestJpeg().slice(0, 30))), null);
+});
+
+test("wm-app: pengaturan dari browser dibersihkan", () => {
+  const s = normalizeSettings({ resizePercent: 500, logoScale: "0.3", subFolders: ["A", 5, "B"], priceDiscount: "", showPart: "ya" });
+  assert.equal(s.resizePercent, 100);
+  assert.equal(s.logoScale, 0.3);
+  assert.deepEqual(s.subFolders, ["A", "B"]);
+  assert.equal(s.priceDiscount, null);
+  assert.equal(s.showPart, true);
+  assert.deepEqual(normalizeSettings(null), DEFAULT_SETTINGS);
+  assert.deepEqual(normalizeSettings("rusak"), DEFAULT_SETTINGS);
+});
+
+// ---- RAW -> JPG ----
+
+/** JPEG palsu secukupnya untuk pemindai: SOI, DQT, SOFn (ukuran), DHT, SOS, data, EOI. */
+function fakeJpeg(sof: number, width: number, height: number, dataBytes: number): number[] {
+  const out: number[] = [0xff, 0xd8];
+  out.push(0xff, 0xdb, 0x00, 0x43, ...new Array(65).fill(1));
+  out.push(0xff, sof, 0x00, 0x11, 8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1);
+  out.push(0xff, 0xc4, 0x00, 0x14, ...new Array(18).fill(0));
+  out.push(0xff, 0xda, 0x00, 0x0c, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0);
+  for (let i = 0; i < dataBytes; i++) out.push((i * 7) % 250);
+  out.push(0xff, 0xd9);
+  return out;
+}
+
+/** TIFF little-endian: IFD0 (Orientation, DateTime, ExifIFD) + ExifIFD (DateTimeOriginal). */
+function fakeTiff(orientation: number, dateTime: string, dateOriginal: string): number[] {
+  const bytes = new Uint8Array(buildTestJpeg()).slice(12); // TIFF dari JPEG uji di atas
+  const view = new DataView(bytes.buffer);
+  view.setUint16(8 + 2 + 8, orientation, true);
+  const write = (text: string, at: number) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i));
+  };
+  const ifd0Size = 2 + 3 * 12 + 4;
+  const exifSize = 2 + 12 + 4;
+  write(dateTime, 8 + ifd0Size + exifSize);
+  write(dateOriginal, 8 + ifd0Size + exifSize + 20);
+  return [...bytes.slice(0, bytes.length - 2)];
+}
+
+test("raw: JPEG bawaan terbesar dipilih, data sensor lossless dilewati", () => {
+  const file = [
+    ...fakeTiff(6, "2026:12:30 07:00:00", "2026:12:30 08:48:49"),
+    ...new Array(300).fill(0x11),
+    ...fakeJpeg(0xc0, 160, 120, 400), // thumbnail
+    ...new Array(50).fill(0x22),
+    ...fakeJpeg(0xc3, 6000, 4000, 200_000), // data sensor lossless (CR2/DNG): tidak bisa dibaca browser
+    ...fakeJpeg(0xc0, 5184, 3456, 90_000), // JPEG bawaan ukuran penuh
+    0xff, 0xd8, 0xff, 0x00, 0x12, // byte acak yang mirip awal JPEG
+  ];
+  const jpegs = findEmbeddedJpegs(new Uint8Array(file));
+  assert.deepEqual(jpegs.map((j) => [j.width, j.height]), [[5184, 3456], [160, 120]]);
+  assert.equal(file[jpegs[0].start], 0xff);
+  assert.equal(file[jpegs[0].start + 1], 0xd8);
+  assert.equal(file[jpegs[0].end - 1], 0xd9);
+  // Data terlalu sedikit untuk ukurannya: bukan JPEG sungguhan
+  assert.equal(findEmbeddedJpegs(new Uint8Array(fakeJpeg(0xc0, 8000, 6000, 500))).length, 0);
+});
+
+test("raw: tanggal & orientasi dari TIFF (CR2/NEF/ARW/DNG)", () => {
+  const meta = readRawMetadata(new Uint8Array(fakeTiff(8, "2026:12:30 07:00:00", "2026:12:30 08:48:49")));
+  assert.equal(meta.orientation, 8);
+  assert.equal(meta.hasOrientationTag, true);
+  assert.equal(meta.dateTimeOriginal, "2026:12:30 08:48:49");
+});
+
+test("raw: tanggal dari kotak CMT Canon CR3 dan dari JPEG bawaan RAF", () => {
+  const box = (type: string, body: number[]) => {
+    const size = 8 + body.length;
+    return [size >>> 24, (size >> 16) & 0xff, (size >> 8) & 0xff, size & 0xff, ...[...type].map((c) => c.charCodeAt(0)), ...body];
+  };
+  const tiff = fakeTiff(6, "2026:12:30 07:00:00", "2026:12:30 09:10:11");
+  const cr3 = [...box("ftyp", [..."crx ".split("").map((c) => c.charCodeAt(0)), 0, 0, 0, 1]), ...box("CMT1", tiff)];
+  const cr3Meta = readRawMetadata(new Uint8Array(cr3));
+  assert.equal(cr3Meta.orientation, 6);
+  assert.equal(cr3Meta.dateTimeOriginal, "2026:12:30 09:10:11");
+
+  const header = [..."FUJIFILMCCD-RAW 0201"].map((c) => c.charCodeAt(0));
+  const raf = [...header, ...new Array(100).fill(0), ...new Uint8Array(buildTestJpeg())];
+  const rafMeta = readRawMetadata(new Uint8Array(raf));
+  assert.equal(rafMeta.dateTimeOriginal, "2026:12:30 08:48:49");
+  assert.equal(rafMeta.orientation, 6);
+});
+
+test("raw: nama hasil .jpg dan RAW+JPG tidak dobel", () => {
+  assert.equal(generateOutputFileName("IMG_0001.CR2", ""), "IMG_0001.jpg");
+  assert.equal(generateOutputFileName("DSC_0001.NEF", "ZLF"), "DSC_0001_ZLF.jpg");
+  assert.equal(generateOutputFileName("IMG_0001.JPG", ""), "IMG_0001.JPG");
+  const picked = selectSourcePhotos([
+    { name: "IMG_0002.CR3" },
+    { name: "IMG_0001.CR2" },
+    { name: "IMG_0001.JPG" },
+    { name: "catatan.txt" },
+    { name: "DSC_0009.arw" },
+  ]);
+  assert.deepEqual(picked.photos.map((f) => f.name), ["DSC_0009.arw", "IMG_0001.JPG", "IMG_0002.CR3"]);
+  assert.equal(picked.rawTwinsSkipped, 1);
 });

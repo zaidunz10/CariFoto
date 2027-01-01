@@ -1,15 +1,33 @@
 "use client";
 
 import Script from "next/script";
-import { useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { Suspense, useEffect } from "react";
 import { GA_MEASUREMENT_ID, trackEvent } from "@/lib/analytics";
+
+/** Halaman fotografer /app menyimpan token login di browser: tanpa skrip pihak ketiga. */
+function isPhotographerApp(pathname: string | null): boolean {
+  return pathname === "/app" || Boolean(pathname?.startsWith("/app/"));
+}
+
+// The path is only known at request time, so the tag is decided inside <Suspense>; static pages
+// still prerender (the Google tag loads after the page is interactive either way).
+export default function Analytics() {
+  return (
+    <Suspense fallback={null}>
+      <GoogleTag />
+    </Suspense>
+  );
+}
 
 // Loads the Google tag after the page is interactive. Page views, including moves between
 // pages inside the app, are counted by GA4's enhanced measurement (browser history events).
 // WhatsApp buttons are spread over many components, so their clicks are caught here once.
-export default function Analytics() {
+function GoogleTag() {
+  const skip = isPhotographerApp(usePathname());
+
   useEffect(() => {
-    if (!GA_MEASUREMENT_ID) return;
+    if (!GA_MEASUREMENT_ID || skip) return;
 
     function handleClick(event: MouseEvent) {
       const target = event.target as Element | null;
@@ -25,9 +43,9 @@ export default function Analytics() {
 
     document.addEventListener("click", handleClick, { capture: true });
     return () => document.removeEventListener("click", handleClick, { capture: true });
-  }, []);
+  }, [skip]);
 
-  if (!GA_MEASUREMENT_ID) return null;
+  if (!GA_MEASUREMENT_ID || skip) return null;
 
   return (
     <>
