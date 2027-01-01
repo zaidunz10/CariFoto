@@ -60,7 +60,6 @@ export default function ExportPanel({
   const [folderState, setFolderState] = useState<{ loading: boolean; error: string }>({ loading: false, error: "" });
   const [location, setLocation] = useState("");
   const [huntingDate, setHuntingDate] = useState(() => localDateString());
-  const [isPublished, setIsPublished] = useState(true);
   const [useAi, setUseAi] = useState(true);
   const [saveLocal, setSaveLocal] = useState(true);
   const [driveEmail, setDriveEmail] = useState("");
@@ -211,7 +210,6 @@ export default function ExportPanel({
         saveLocal: keepLocal,
         huntingDate: validDate,
         location: location.trim(),
-        isPublished,
         useAi: aiOn,
         credits: credits ?? 0,
         // Tanda "Limit 429" ikut tersimpan, supaya terlihat di tab Kredit AI.
@@ -326,13 +324,6 @@ export default function ExportPanel({
           <p className="rounded-xl bg-white px-4 py-3 text-[14px] leading-relaxed text-ink-3 ring-1 ring-line">
             Masuk ke Google Drive: <span className="break-words font-semibold">{drivePath}</span>
           </p>
-          <SwitchField
-            label="Tampilkan di CariFoto"
-            hint="Kalau dimatikan, sesi dibuat tapi tidak muncul di pencarian rider."
-            checked={isPublished}
-            disabled={running}
-            onChange={setIsPublished}
-          />
           <SwitchField
             label="Scan motor dengan AI"
             hint={

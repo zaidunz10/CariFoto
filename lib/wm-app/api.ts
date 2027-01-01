@@ -205,7 +205,7 @@ export interface NewSession {
   price_single: number;
   min_qty_discount: number | null;
   price_discount: number | null;
-  is_published: boolean;
+  // Tabel sessions tidak punya kolom is_published (aplikasi HP juga tidak mengirimnya selama sesi tampil).
 }
 
 export interface PhotoRow {

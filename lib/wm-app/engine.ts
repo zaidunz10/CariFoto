@@ -63,7 +63,6 @@ export interface ExportOptions {
   /** "2026-12-30", sudah dicek (tidak di masa depan). */
   huntingDate: string;
   location: string;
-  isPublished: boolean;
   useAi: boolean;
   credits: number;
   /** Mode Gratis: key Gemini milik fotografer (null = API Berbayar / kredit). */
@@ -425,7 +424,6 @@ async function resolveSession(options: ExportOptions, driveLink: string): Promis
         price_single: settings.priceSingle > 0 ? settings.priceSingle : 10000,
         min_qty_discount: settings.minQtyDiscount,
         price_discount: settings.priceDiscount,
-        is_published: options.isPublished,
       });
     } catch (error) {
       if (isAppTokenError(error)) throw error;
