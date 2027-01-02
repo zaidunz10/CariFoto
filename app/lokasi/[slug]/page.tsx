@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import BottomNav from "@/components/BottomNav";
 import SiteHeader from "@/components/SiteHeader";
-import HomeClient from "@/components/HomeClient";
+import HomeClientPacked from "@/components/HomeClientPacked";
+import { packSessions } from "@/lib/session-pack";
 import { getLocation, getLocationSessions } from "@/lib/location-data";
 import { getAvatarsByHandle } from "@/lib/photographer-data";
 import type { Session } from "@/lib/types";
@@ -114,8 +115,8 @@ function LocationContent({
         </p>
 
         <div className="mt-6">
-          <HomeClient
-            initialSessions={sessions}
+          <HomeClientPacked
+            packedSessions={packSessions(sessions)}
             lockedLocation={location.name}
             avatarsByHandle={avatarsByHandle}
           />

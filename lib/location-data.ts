@@ -17,6 +17,14 @@ async function getSessionsForLocations() {
   return sessions;
 }
 
+/**
+ * Semua sesi publik, dari cache yang sama dengan halaman lokasi (untuk server MCP).
+ * Baris ini masih memuat photographer_id: jangan kirim utuh ke browser.
+ */
+export async function getPublicSessions(): Promise<Session[]> {
+  return getSessionsForLocations();
+}
+
 export async function getLocationList(): Promise<LocationSummary[]> {
   return listLocations(await getSessionsForLocations());
 }

@@ -6,6 +6,7 @@ import { CONTACT_EMAIL, CONTACT_PHONE, SITE_URL, SOCIAL_PROFILES } from '@/lib/s
 import RiderHandoffReceiver from '@/components/RiderHandoffReceiver'
 import Analytics from '@/components/Analytics'
 import SiteFooter from '@/components/SiteFooter'
+import AgentTools from '@/components/AgentTools'
 
 // Plus Jakarta Sans untuk semua teks; Source Serif 4 miring hanya untuk satu kata aksen di judul.
 const jakarta = Plus_Jakarta_Sans({
@@ -174,6 +175,7 @@ export default function RootLayout({
         {children}
         <SiteFooter />
         <Analytics />
+        <AgentTools />
       </body>
     </html>
   )

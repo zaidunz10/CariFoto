@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsc --outDir .next/test-dist --module commonjs --moduleResolution node --target ES2020 --esModuleInterop --skipLibCheck tests/helpers.test.ts tests/features.test.ts && node --test .next/test-dist/tests/helpers.test.js .next/test-dist/tests/features.test.js"
+    "test": "tsc --outDir .next/test-dist --module commonjs --moduleResolution node --target ES2020 --esModuleInterop --skipLibCheck tests/helpers.test.ts tests/features.test.ts tests/agent.test.ts && node --test .next/test-dist/tests/helpers.test.js .next/test-dist/tests/features.test.js .next/test-dist/tests/agent.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

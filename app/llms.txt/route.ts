@@ -64,6 +64,12 @@ export async function GET() {
     ...(photographerLines.length
       ? ["## Fotografer", "", ...photographerLines, ""]
       : []),
+    "## Untuk agen AI",
+    "",
+    `- Server MCP baca-saja: ${SITE_URL}/api/mcp (Streamable HTTP, tanpa login). Alat: cari_sesi (sesi per lokasi, tanggal, atau fotografer) dan daftar_lokasi.`,
+    `- [Server Card](${SITE_URL}/.well-known/mcp/server-card.json)`,
+    "- Data yang dibuka hanya data publik situs: tidak ada nomor plat, nomor WhatsApp, atau data pembeli.",
+    "",
     "## Kontak",
     "",
     "- Berbasis di Bandung, Jawa Barat, Indonesia",
