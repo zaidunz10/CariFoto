@@ -101,6 +101,7 @@ async function SessionDetailLoader({
           </p>
           <Link
             href="/"
+            prefetch={false}
             className="mt-6 inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
           >
             Kembali ke Cari foto
@@ -135,6 +136,7 @@ async function SessionDetailLoader({
     <div>
       <Link
         href={locationHref || "/"}
+        prefetch={false}
         className="hidden min-h-11 items-center gap-2 rounded-md text-[17px] font-semibold text-ink hover:underline hover:decoration-2 hover:underline-offset-4 md:inline-flex"
       >
         <ChevronLeftIcon className="h-6 w-6" />
@@ -158,6 +160,7 @@ async function SessionDetailLoader({
           (photographerHref ? (
             <Link
               href={photographerHref}
+              prefetch={false}
               className="text-lg font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3"
             >
               @{handle}
@@ -185,16 +188,16 @@ async function SessionDetailLoader({
         </h2>
         <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-muted">{description}</p>
         <nav aria-label="Tautan sesi" className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[15px] font-bold">
-          <Link href="/" className="text-ink underline decoration-2 underline-offset-4">
+          <Link href="/" prefetch={false} className="text-ink underline decoration-2 underline-offset-4">
             Cari foto lain
           </Link>
           {locationHref && (
-            <Link href={locationHref} className="text-ink underline decoration-2 underline-offset-4">
+            <Link href={locationHref} prefetch={false} className="text-ink underline decoration-2 underline-offset-4">
               Semua sesi di {session.location}
             </Link>
           )}
           {photographerHref && handle && (
-            <Link href={photographerHref} className="text-ink underline decoration-2 underline-offset-4">
+            <Link href={photographerHref} prefetch={false} className="text-ink underline decoration-2 underline-offset-4">
               Profil @{handle}
             </Link>
           )}

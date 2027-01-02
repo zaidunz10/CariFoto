@@ -21,8 +21,10 @@ import {
   parseChatPhotoAttachment,
   parseWhatsAppBoldSegments,
   resetRiderIdentity,
+  saveRiderChatStatus,
   saveSessionReadTimestamp,
   saveStoredRiderName,
+  shouldLoadChatOnPageOpen,
   type ChatMessageReadState,
   type ChatPhotoAttachment,
   type LiveChatOpenSignal,
@@ -178,6 +180,8 @@ export default function LiveChatWidget({
   const [riderId, setRiderId] = useState("");
   const [riderSecret, setRiderSecret] = useState("");
   const [realtimeTopic, setRealtimeTopic] = useState<string | null>(null);
+  // Server chat baru dihubungi bila rider punya riwayat atau membuka Live Chat.
+  const [isChatActive, setIsChatActive] = useState(false);
   const [riderName, setRiderName] = useState("Rider");
   const [isEditingName, setIsEditingName] = useState(false);
   const [isPickingNewChat, setIsPickingNewChat] = useState(false);
@@ -440,7 +444,9 @@ export default function LiveChatWidget({
     const secret = getOrCreateRiderSecret();
     const storedName = getStoredRiderName();
     const storedReads = getStoredReadTimestamps();
+    const loadNow = shouldLoadChatOnPageOpen();
     Promise.resolve().then(() => {
+      if (loadNow) setIsChatActive(true);
       setRiderId(id);
       setRiderSecret(secret);
       setRiderName(storedName);
@@ -494,6 +500,7 @@ export default function LiveChatWidget({
     Promise.resolve().then(() => {
       const targetSessionId = externalOpenSignal.sessionId ?? activeSessionId;
       setIsOpen(true);
+      setIsChatActive(true);
       setViewMode("chat");
       setIsPickingNewChat(false);
       setOtherThreadAlert(null);
@@ -528,8 +535,10 @@ export default function LiveChatWidget({
         const { topic, messages: fetched } =
           await fetchRiderMessages(riderCredentials);
         setRealtimeTopic(topic);
+        saveRiderChatStatus(fetched.length > 0);
         setAllMessages((prev) => {
-          let merged = silent ? [...prev] : [];
+          // prev dipertahankan: pesan bisa terkirim selagi riwayat pertama masih dimuat.
+          let merged = [...prev];
           for (const row of fetched) {
             merged = mergeRealtimeChatMessage(merged, row);
           }
@@ -560,7 +569,7 @@ export default function LiveChatWidget({
   );
 
   useEffect(() => {
-    if (!riderCredentials) return;
+    if (!riderCredentials || !isChatActive) return;
     let isCancelled = false;
     Promise.resolve().then(() => {
       if (!isCancelled) {
@@ -570,10 +579,10 @@ export default function LiveChatWidget({
     return () => {
       isCancelled = true;
     };
-  }, [riderCredentials, loadAllMessages]);
+  }, [riderCredentials, isChatActive, loadAllMessages]);
 
   useEffect(() => {
-    if (!riderCredentials) return;
+    if (!riderCredentials || !isChatActive) return;
 
     // Muat ulang hanya jika tab disembunyikan cukup lama (>= 1 menit); bolak-balik tab sebentar
     // tidak perlu mengambil 500 pesan lagi, pesan baru tetap masuk lewat Realtime.
@@ -590,7 +599,7 @@ export default function LiveChatWidget({
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [riderCredentials, loadAllMessages]);
+  }, [riderCredentials, isChatActive, loadAllMessages]);
 
   // Pesan baru & perubahan (tanda dibaca) datang lewat Supabase Realtime Broadcast di saluran
   // acak milik rider ini, dikirim trigger database broadcast_chat_message. Nama saluran hanya
@@ -673,14 +682,14 @@ export default function LiveChatWidget({
   // poll so new photographer replies still show up as unread. Every 2 minutes and only while
   // the tab is visible (was 20 s, a large share of the messages SELECT load).
   useEffect(() => {
-    if (!riderCredentials || isRealtimeLive) return;
+    if (!riderCredentials || !isChatActive || isRealtimeLive) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void loadAllMessages(true);
       }
     }, 120000);
     return () => window.clearInterval(timer);
-  }, [riderCredentials, isRealtimeLive, loadAllMessages]);
+  }, [riderCredentials, isChatActive, isRealtimeLive, loadAllMessages]);
 
   // Tandai pesan fotografer sudah dibaca (lewat server) saat rider membuka percakapannya
   useEffect(() => {
@@ -813,6 +822,12 @@ export default function LiveChatWidget({
     }, 2000);
   }
 
+  /** Saat pertama diaktifkan, efek di atas yang memuat riwayat; sesudahnya muat ulang di sini. */
+  function refreshMessages() {
+    if (isChatActive) void loadAllMessages(true);
+    else setIsChatActive(true);
+  }
+
   function openSessionThread(sessionId: number) {
     setSelectedSessionId(sessionId);
     setViewMode("chat");
@@ -828,7 +843,7 @@ export default function LiveChatWidget({
       }
     }
     markSessionRead(sessionId, latestMs);
-    void loadAllMessages(true);
+    refreshMessages();
   }
 
   function handleToggleWidget() {
@@ -842,7 +857,7 @@ export default function LiveChatWidget({
     setIsEditingName(false);
     setOtherThreadAlert(null);
     setChatError(null);
-    void loadAllMessages(true);
+    refreshMessages();
 
     if (activeSessionId) {
       setSelectedSessionId(activeSessionId);
@@ -949,6 +964,8 @@ export default function LiveChatWidget({
       setAttachedPhotoCount(0);
       setPendingImageFile(null);
 
+      // Dicatat sebelum mengirim: pesan bisa tersimpan walau jawaban server tidak sampai.
+      saveRiderChatStatus(true);
       // Server juga meminta chat-push mengirim notifikasi ke HP fotografer.
       const { message: saved } = await sendRiderMessage(riderCredentials, {
         sessionId: effectiveSession.id,

@@ -35,6 +35,19 @@ const wwwRedirects = canonicalHost.startsWith("www.")
     ];
 
 const nextConfig: NextConfig = {
+  // Ikon diminta di setiap halaman. Tanpa ini Next memakai max-age=0, jadi semuanya sampai ke
+  // server. URL di HTML memakai ?hash, jadi ikon baru tetap langsung terpakai.
+  async headers() {
+    return ["/favicon.ico", "/icon.png", "/apple-icon.png"].map((source) => ({
+      source,
+      headers: [
+        {
+          key: "Cache-Control",
+          value: "public, max-age=604800, stale-while-revalidate=86400",
+        },
+      ],
+    }));
+  },
   async redirects() {
     if (!isDomainMoveActive) return wwwRedirects;
     const onLegacyHost = [{ type: "host" as const, value: LEGACY_SITE_HOST }];

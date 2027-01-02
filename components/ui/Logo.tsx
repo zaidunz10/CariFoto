@@ -38,6 +38,7 @@ export default function Logo({
   return (
     <Link
       href={href}
+      prefetch={false}
       aria-label="CariFotoku, ke beranda"
       className={`inline-flex rounded-md text-white ${className}`}
     >

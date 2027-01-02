@@ -45,12 +45,17 @@ import {
   extractCopyablePaymentTargets,
   formatMessagePreviewText,
   generateGuestRiderId,
+  getOrCreateGuestRiderId,
   getChatMessageReadState,
   isRiderChatId,
   isValidChatId,
   mergeRealtimeChatMessage,
   parseChatPhotoAttachment,
   parseWhatsAppBoldSegments,
+  resetRiderIdentity,
+  RIDER_ID_STORAGE_KEY,
+  saveRiderChatStatus,
+  shouldLoadChatOnPageOpen,
 } from "../lib/chat";
 import {
   buildChatStorageObjectPath,
@@ -1645,4 +1650,42 @@ test("ekspor: jumlah foto yang diproses bersamaan", () => {
   assert.equal(cpuSlots(16, 4), 6);
   assert.equal(cpuSlots(8, 2), 3);
   assert.equal(cpuSlots(8, 0.5), 2);
+});
+
+test("live chat: server hanya dipanggil bila rider pernah chat", () => {
+  const store = new Map<string, string>();
+  const scope = globalThis as unknown as { window?: unknown };
+  const realWindow = scope.window;
+  scope.window = {
+    location: { hash: "", pathname: "/", search: "" },
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    },
+  };
+  try {
+    // Pengunjung baru: tidak perlu memanggil server.
+    getOrCreateGuestRiderId();
+    assert.equal(shouldLoadChatOnPageOpen(), false);
+
+    // Browser lama (punya id, belum ada status): dicek sekali, lalu berhenti bila kosong.
+    store.clear();
+    store.set(RIDER_ID_STORAGE_KEY, "rider_lama");
+    assert.equal(getOrCreateGuestRiderId(), "rider_lama");
+    assert.equal(shouldLoadChatOnPageOpen(), true);
+    saveRiderChatStatus(false);
+    assert.equal(shouldLoadChatOnPageOpen(), false);
+
+    // Setelah mengirim pesan, riwayat kosong yang datang terlambat tidak mematikannya.
+    saveRiderChatStatus(true);
+    saveRiderChatStatus(false);
+    assert.equal(shouldLoadChatOnPageOpen(), true);
+
+    // Identitas baru berarti belum ada riwayat.
+    resetRiderIdentity();
+    assert.equal(shouldLoadChatOnPageOpen(), false);
+  } finally {
+    scope.window = realWindow;
+  }
 });

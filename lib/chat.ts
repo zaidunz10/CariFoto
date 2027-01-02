@@ -11,6 +11,8 @@ export const RIDER_NAME_STORAGE_KEY = "carifoto_rider_name";
 export const RIDER_READ_TIMESTAMPS_KEY = "carifoto_chat_read_at_v1";
 /** Kunci rahasia yang membuktikan ke /api/chat bahwa browser ini pemilik id rider-nya. Tidak pernah dikirim ke fotografer. */
 export const RIDER_SECRET_STORAGE_KEY = "carifoto_rider_secret";
+/** "active" = rider ini punya pesan, "none" = belum pernah chat. Kosong = browser lama yang belum dicek. */
+export const RIDER_CHAT_STATUS_KEY = "carifoto_chat_status";
 
 const SAFE_CHAT_ID_REGEX = /^[a-zA-Z0-9_-]{3,80}$/;
 const RIDER_SECRET_REGEX = /^[a-f0-9]{64}$/;
@@ -58,6 +60,7 @@ export function resetRiderIdentity(): { riderId: string; riderSecret: string } {
     window.localStorage.setItem(RIDER_ID_STORAGE_KEY, riderId);
     window.localStorage.setItem(RIDER_SECRET_STORAGE_KEY, riderSecret);
     window.localStorage.removeItem(RIDER_READ_TIMESTAMPS_KEY);
+    window.localStorage.setItem(RIDER_CHAT_STATUS_KEY, "none");
   } catch {
     // WebView terbatas: identitas baru berlaku selama halaman ini terbuka.
   }
@@ -85,9 +88,36 @@ export function getOrCreateGuestRiderId(): string {
     if (isRiderChatId(existing)) return existing;
     const created = generateGuestRiderId();
     window.localStorage.setItem(RIDER_ID_STORAGE_KEY, created);
+    window.localStorage.setItem(RIDER_CHAT_STATUS_KEY, "none");
     return created;
   } catch {
     return generateGuestRiderId();
+  }
+}
+
+/**
+ * Perlukah riwayat chat diambil saat halaman dibuka? Tidak untuk rider yang belum pernah chat:
+ * dulu setiap halaman memanggil /api/chat dan hosting menganggapnya banjir permintaan.
+ * Browser lama yang statusnya belum diketahui dicek satu kali.
+ */
+export function shouldLoadChatOnPageOpen(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(RIDER_CHAT_STATUS_KEY) !== "none";
+  } catch {
+    // Tanpa localStorage id rider selalu baru, jadi tidak ada riwayat.
+    return false;
+  }
+}
+
+/** Riwayat kosong tidak menurunkan "active": pesan pertama bisa terkirim selagi riwayat dimuat. */
+export function saveRiderChatStatus(hasMessages: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!hasMessages && window.localStorage.getItem(RIDER_CHAT_STATUS_KEY) === "active") return;
+    window.localStorage.setItem(RIDER_CHAT_STATUS_KEY, hasMessages ? "active" : "none");
+  } catch {
+    // WebView terbatas: status tidak tersimpan.
   }
 }
 
