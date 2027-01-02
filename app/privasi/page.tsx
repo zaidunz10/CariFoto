@@ -43,9 +43,8 @@ export default function PrivacyPage() {
         <li>
           <strong>Plat nomor di foto fotografer.</strong> Saat fotografer
           mengunggah, AI membaca plat nomor, model, dan warna motor di fotonya.
-          Server kami memakai teks plat untuk mencocokkan pencarianmu. Nomor plat
-          hanya ditampilkan pada foto yang cocok dengan plat yang kamu ketik, dan
-          tidak bisa dibaca langsung dari database kami.
+          Server kami memakai teks plat untuk mencocokkan pencarianmu, dan nomor
+          plat ditampilkan pada foto yang cocok dengan plat yang kamu ketik.
         </li>
         <li>
           <strong>Kabari saya (tidak wajib, tanpa login).</strong> Kalau kamu

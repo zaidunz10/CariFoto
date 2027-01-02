@@ -1135,13 +1135,6 @@ export default function SessionDetailClient({
         jacket_color: appliedFilters.jacketColor || null,
       });
   const hasSelection = selectedPhotoIds.length > 0;
-  // Pencarian plat terlalu umum: fotonya tetap ketemu, tapi server tidak mengirim nomor platnya.
-  const plateTextHidden =
-    plateStatus === "ready" &&
-    displayedPhotos.some((photo) => {
-      const meta = metadataByDriveId.get(photo.id);
-      return Boolean(meta?.plate_match) && !meta?.plate_number;
-    });
   const selectionLabel =
     [
       selectedPhotos.length ? `${selectedPhotos.length} foto` : "",
@@ -1572,9 +1565,6 @@ export default function SessionDetailClient({
                     ? ` · ${displayedPhotos.length} dari ${drivePhotos.length} foto di jam ini`
                     : ` · ${displayedPhotos.length} foto di seluruh sesi ini`}
               </span>
-              {plateTextHidden && (
-                <span className="block text-sm text-muted">Ketik plat lebih lengkap untuk melihat nomor platnya.</span>
-              )}
             </p>
             <div className="flex items-center gap-1">
               <button

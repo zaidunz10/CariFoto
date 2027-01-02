@@ -1179,10 +1179,6 @@ export default function HomeClient({
           {criteriaSummary && !showCriteriaSummary && (
             <p className="mt-1 text-base text-muted">{criteriaSummary}</p>
           )}
-          {scanResult.plate_number &&
-            visibleScanResults.some((item) => item.metadata.plate_match && !item.metadata.plate_number) && (
-              <p className="mt-1 text-sm text-muted">Ketik plat lebih lengkap untuk melihat nomor platnya.</p>
-            )}
         </div>
         {!isLoadingMetadata && !effectiveMetadataError && globalScanResults.length > 0 && (
           <p className="text-[15px] font-semibold text-ink">

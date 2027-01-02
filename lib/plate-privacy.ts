@@ -1,6 +1,5 @@
-// Kolom plat nomor hanya dibaca server. Browser menerima foto yang cocok dengan plat yang
-// diketik rider, beserta nomor platnya kalau pencariannya cukup spesifik (lihat
-// PLATE_TEXT_LIMIT), supaya daftar plat + lokasi + jam tidak bisa diambil sekaligus.
+// Kolom plat nomor hanya dibaca server (kunci publik tidak bisa membacanya setelah SQL 2).
+// Browser menerima foto yang cocok dengan plat yang diketik rider, beserta nomor platnya.
 // Fungsi murni: dipakai server (/api/plate-match, Kabari saya) dan browser.
 import { getPlateMatchDetails, plateQueryKey, sanitizePlateSearchInput } from "./drive";
 import type { PhotoMetadata } from "./types";
@@ -21,31 +20,16 @@ export function cleanPlateQuery(raw: unknown): string {
   return sanitizePlateSearchInput(trimmed.replace(/\//g, " ")).length > 0 ? trimmed : "";
 }
 
-/**
- * Nomor plat ikut dikirim hanya kalau foto yang cocok paling banyak segini. Pencarian yang
- * terlalu umum (mis. satu angka yang cocok ke ratusan foto) tetap menemukan fotonya, tapi
- * tanpa nomor plat, supaya tidak bisa dipakai mengumpulkan plat semua rider.
- */
-export const PLATE_TEXT_LIMIT = 200;
-
-/** Server: baris yang platnya cocok, dengan hasil cocoknya (dan nomor plat bila cukup spesifik). */
+/** Server: baris yang platnya cocok, dengan hasil cocok dan nomor platnya. Yang tidak cocok tidak dikirim. */
 export function matchPlateRows(rows: PhotoMetadata[], plate: string): PhotoMetadata[] {
   const key = plateQueryKey(plate);
-  const hits: Array<{ row: PhotoMetadata; match: NonNullable<PhotoMetadata["plate_match"]> }> = [];
+  const matched: PhotoMetadata[] = [];
   for (const row of rows) {
     const match = getPlateMatchDetails(row.plate_number, plate);
-    if (match) hits.push({ row, match });
+    if (!match) continue;
+    matched.push({ ...row, plate_match: match, plate_match_query: key });
   }
-  const withText = hits.length <= PLATE_TEXT_LIMIT;
-  return hits.map(({ row, match }) => {
-    const { plate_number: plateText, ...rest } = row;
-    return {
-      ...rest,
-      ...(withText && plateText ? { plate_number: plateText } : {}),
-      plate_match: match,
-      plate_match_query: key,
-    };
-  });
+  return matched;
 }
 
 /**

@@ -83,7 +83,7 @@ test("web push: token VAPID bertanda tangan ES256 yang sah", () => {
 
 // ---- Plat hanya di server ----
 
-import { attachPlateMatches, cleanPlateQuery, matchPlateRows, mergePlateRows, PLATE_TEXT_LIMIT } from "../lib/plate-privacy";
+import { attachPlateMatches, cleanPlateQuery, matchPlateRows, mergePlateRows } from "../lib/plate-privacy";
 import { filterAndRankPhotos, plateQueryKey, resolvePlateMatch } from "../lib/drive";
 import { rankPhotosByScan } from "../lib/vehicle-scan";
 import type { DriveItem, PhotoFilters, PhotoMetadata } from "../lib/types";
@@ -109,7 +109,7 @@ function browserRows(plate: string): PhotoMetadata[] {
   return attachPlateMatches(stripped, matchPlateRows(PLATE_ROWS, plate), plate);
 }
 
-test("plat: server hanya mengirim foto yang cocok, nomor plat hanya untuk pencarian spesifik", () => {
+test("plat: server hanya mengirim foto yang cocok, lengkap dengan nomor platnya", () => {
   const matched = matchPlateRows(PLATE_ROWS, "437");
   assert.deepEqual(matched.map((row) => row.id), [2, 4]);
   for (const row of matched) {
@@ -119,17 +119,16 @@ test("plat: server hanya mengirim foto yang cocok, nomor plat hanya untuk pencar
   // Foto yang cocok: nomornya ikut. Foto yang tidak cocok tidak dikirim sama sekali.
   assert.deepEqual(matched.map((row) => row.plate_number), ["D 5437 XYZ/D 5437 XY", "B 1437 KLM"]);
   assert.equal(JSON.stringify(matched).includes("5421"), false);
-  // Pencarian terlalu umum (lebih dari PLATE_TEXT_LIMIT foto cocok): fotonya ketemu, nomornya tidak ikut.
-  const many: PhotoMetadata[] = Array.from({ length: PLATE_TEXT_LIMIT + 1 }, (_, i) => ({
+  // Pencarian umum (ratusan foto cocok): semua foto yang cocok tetap membawa nomor platnya.
+  const many: PhotoMetadata[] = Array.from({ length: 500 }, (_, i) => ({
     id: 1000 + i,
     session_id: 7,
     drive_file_id: `many-aaaaaaa${i}`,
     plate_number: `D ${1000 + i} AB`,
   }));
   const broad = matchPlateRows(many, "1");
-  assert.equal(broad.length, PLATE_TEXT_LIMIT + 1);
-  assert.equal(broad.some((row) => "plate_number" in row), false);
-  assert.equal(matchPlateRows(many.slice(0, PLATE_TEXT_LIMIT), "1").every((row) => Boolean(row.plate_number)), true);
+  assert.equal(broad.length, 500);
+  assert.equal(broad.every((row) => Boolean(row.plate_number)), true);
   // Browser: nomor plat dari server ikut tertempel ke baris yang cocok.
   const attached = attachPlateMatches([{ id: 2, session_id: 7, drive_file_id: "file-aaaaaaaaaa2" }], matched, "437");
   assert.equal(attached[0].plate_number, "D 5437 XYZ/D 5437 XY");

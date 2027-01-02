@@ -6,8 +6,7 @@ import type { PhotoMetadata } from "@/lib/types";
 import { buildPlateOnlyOrFilter } from "@/lib/vehicle-scan";
 
 // Pencarian plat nomor. Kolom plat hanya dibaca di sini (kunci service role); browser menerima
-// foto yang cocok dengan plat yang diketik, beserta nomor platnya kalau pencariannya cukup
-// spesifik (PLATE_TEXT_LIMIT di lib/plate-privacy.ts).
+// foto yang cocok dengan plat yang diketik, beserta nomor platnya. Dibatasi per IP.
 
 const PAGE_SIZE = 1000;
 const MAX_GLOBAL_PAGES = 25;
