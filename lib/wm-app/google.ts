@@ -105,9 +105,22 @@ export class DriveAuthError extends Error {
   }
 }
 
+const TOKEN_STORAGE_KEY = "wmpro_web_drive_token_v1";
+
+/** Dipanggil saat keluar: token Drive di tab ini dilupakan (izin di akun Google tetap ada). */
+export function forgetStoredDriveToken() {
+  try {
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // sessionStorage tidak tersedia: tidak ada yang perlu dihapus.
+  }
+}
+
 /**
  * Token akses Google Drive. Google mewajibkan jendela izin dibuka dari klik pengguna, jadi
  * saat token habis (setelah ~1 jam) ekspor berhenti sebentar dan menunggu klik "Perpanjang izin".
+ * Token disimpan di sessionStorage selama masih berlaku, supaya memuat ulang halaman tidak
+ * memutus koneksi Drive (hilang sendiri saat tab ditutup).
  */
 export class DriveTokenManager {
   private token = "";
@@ -119,7 +132,32 @@ export class DriveTokenManager {
     private readonly clientId: string,
     private readonly loginHint: string,
     private readonly onNeedsAuth: (needed: boolean) => void,
-  ) {}
+  ) {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? "null");
+      if (saved?.email === loginHint && typeof saved.token === "string" && Number(saved.expiresAt) > Date.now()) {
+        this.token = saved.token;
+        this.expiresAt = Number(saved.expiresAt);
+      }
+    } catch {
+      // Tanpa token tersimpan: minta izin saat dibutuhkan.
+    }
+  }
+
+  private persist() {
+    try {
+      if (this.token) {
+        window.sessionStorage.setItem(
+          TOKEN_STORAGE_KEY,
+          JSON.stringify({ email: this.loginHint, token: this.token, expiresAt: this.expiresAt }),
+        );
+      } else {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // sessionStorage penuh/ditolak: token tetap dipakai selama halaman terbuka.
+    }
+  }
 
   /** Token masih berlaku minimal `minRemainingMs`. */
   hasValidToken(minRemainingMs = 90_000): boolean {
@@ -150,6 +188,7 @@ export class DriveTokenManager {
             const seconds = Number(response.expires_in) || 3600;
             this.token = response.access_token;
             this.expiresAt = Date.now() + seconds * 1000;
+            this.persist();
             pending.resolve(response.access_token);
           }
         },
@@ -191,9 +230,16 @@ export class DriveTokenManager {
     this.onNeedsAuth(false);
   }
 
-  revoke() {
-    if (this.token) window.google?.accounts?.oauth2.revoke(this.token);
+  /** Lupakan token di browser ini (misalnya saat keluar) tanpa mencabut izin di akun Google. */
+  forget() {
     this.token = "";
     this.expiresAt = 0;
+    this.persist();
+  }
+
+  /** Cabut izin di akun Google (dipakai kalau akun Drive yang dipilih salah). */
+  revoke() {
+    if (this.token) window.google?.accounts?.oauth2.revoke(this.token);
+    this.forget();
   }
 }

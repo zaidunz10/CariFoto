@@ -21,6 +21,7 @@ import {
   getOrCreateFolder,
   listFolderFiles,
   uploadPhoto,
+  type DriveFileEntry,
   type DriveFolder,
   type TokenProvider,
 } from "./drive";
@@ -40,6 +41,7 @@ import { decodePhoto, readPhotoDate, SMALL_RAW_PREVIEW } from "./source";
 import {
   buildAiSourceKey,
   buildBatchPlans,
+  cpuSlots,
   formatExifDisplayDate,
   generateOutputFileName,
   isRawFileName,
@@ -47,11 +49,44 @@ import {
   resolveOutputNames,
   sessionFolderName,
   type AiTags,
+  type BatchPlan,
 } from "./rules";
 import { activeRootFolder, activeSubFolders, EXPORT_JPEG_QUALITY, type WmSettings } from "./settings";
 
-/** Foto yang diproses bersamaan. Lebih banyak tidak lebih cepat: yang lambat biasanya upload. */
-const PARALLEL_PHOTOS = 3;
+/** Upload ke Drive yang berjalan bersamaan (aplikasi HP memakai 15). */
+const UPLOAD_SLOTS = 20;
+/**
+ * Scan AI bersamaan. Batas per menit dari Google (Mode Gratis) ditangani di scanWithGemini: key
+ * didinginkan sebentar, bukan ditandai habis.
+ */
+const AI_SLOTS = 10;
+
+function browserCpuSlots(): number {
+  if (typeof navigator === "undefined") return cpuSlots(12);
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return cpuSlots(navigator.hardwareConcurrency, memory);
+}
+
+/** Pembatas jumlah pekerjaan bersamaan di satu jalur (prosesor / AI / upload). */
+class Semaphore {
+  private active = 0;
+  private waiting: Array<() => void> = [];
+  constructor(private readonly size: number) {}
+
+  async use<T>(run: () => Promise<T>): Promise<T> {
+    if (this.active >= this.size) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.active++;
+    try {
+      return await run();
+    } finally {
+      this.active--;
+      this.waiting.shift()?.();
+    }
+  }
+}
+
+/** Foto tidak bisa dibaca: dicatat gagal, ekspor lanjut. */
+class DecodeError extends Error {}
 
 export interface ExportOptions {
   session: AppSession;
@@ -119,6 +154,15 @@ export class ExportStopError extends Error {
 
 class CancelledError extends Error {}
 
+interface PlanContext {
+  plan: BatchPlan<PreparedPhoto>;
+  targetId: string;
+  driveFiles: Map<string, DriveFileEntry>;
+  localDir: OutputDir | null;
+  localExisting: Map<string, () => Promise<File>>;
+  outputNames: string[];
+}
+
 interface PreparedPhoto {
   photo: SourcePhoto;
   hourFolder: string;
@@ -177,7 +221,7 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
     emit();
 
     // 1. Tanggal & jam tiap foto (EXIF), lalu dikelompokkan per jam dan per part.
-    const prepared = await mapLimit(options.folder.photos, 8, signal, (photo) => preparePhoto(photo, settings.fileSuffix));
+    const prepared = await mapLimit(options.folder.photos, 12, signal, (photo) => preparePhoto(photo, settings.fileSuffix));
     const byHour = new Map<string, PreparedPhoto[]>();
     for (const item of prepared) {
       const list = byHour.get(item.hourFolder) ?? [];
@@ -211,15 +255,13 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
           })
         : null;
 
-    // 4. Per jam / part.
+    // 4a. Siapkan semua folder jam / part di Drive (dan di komputer) lebih dulu, supaya foto bisa
+    //     diproses terus-menerus tanpa jeda setiap ganti folder.
     const hourFolderIds = new Map<string, string>();
+    const contexts: PlanContext[] = [];
     for (const plan of plans) {
       throwIfCancelled(signal);
-      emit({
-        stage: "photos",
-        batchIndex: plan.batchNumber,
-        message: `Folder ${plan.watermarkPartName}`,
-      });
+      emit({ message: `Menyiapkan folder ${plan.watermarkPartName}...` });
       let hourId = hourFolderIds.get(plan.hourFolder);
       if (!hourId) {
         hourId = (await getOrCreateFolder(token, plan.hourFolder, sessionFolder.id)).id;
@@ -252,111 +294,142 @@ export async function runExport(options: ExportOptions): Promise<ExportResult> {
         existingNames,
         index,
       );
+      contexts.push({ plan, targetId, driveFiles, localDir, localExisting, outputNames });
+    }
 
-      const rows: PhotoRow[] = [];
-      try {
-        await eachLimit(plan.items, PARALLEL_PHOTOS, signal, async (item, i) => {
-          const outName = outputNames[i];
-          emit({ currentFile: outName });
-          try {
-            if (driveFiles.has(outName)) {
-              // Sudah ada di Drive: tidak diproses ulang (tidak memakai kredit lagi).
-              emit({ alreadyOnDrive: progress.alreadyOnDrive + 1, done: progress.done + 1 });
-              return;
-            }
-            const localFile = localExisting.get(outName);
-            if (localFile) {
-              // Sudah jadi di folder komputer tapi belum di Drive: langsung diunggah, seperti aplikasi.
-              await uploadPhoto(token, targetId, outName, await localFile(), item.sourceKey);
-              emit({ uploaded: progress.uploaded + 1, done: progress.done + 1 });
-              return;
-            }
+    // 4b. Semua foto mengalir bersamaan: proses gambar (dibatasi inti prosesor), scan AI, dan upload
+    //     berjalan paralel di jalur masing-masing.
+    const tasks = contexts.flatMap((ctx) => ctx.plan.items.map((item, i) => ({ ctx, item, outName: ctx.outputNames[i] })));
+    const cpuCount = browserCpuSlots();
+    const cpu = new Semaphore(cpuCount);
+    const uploads = new Semaphore(UPLOAD_SLOTS);
+    const aiLane = new Semaphore(AI_SLOTS);
+    const pendingRows: PhotoRow[] = [];
+    const flushRows = async (all: boolean) => {
+      if (pendingRows.length === 0 || (!all && pendingRows.length < 50)) return;
+      const batch = pendingRows.splice(0, pendingRows.length);
+      await insertPhotoRows(batch).catch(() => 0);
+    };
 
-            let canvas;
-            try {
-              const decoded = await decodePhoto(await item.photo.getFile(), settings.resizePercent);
-              canvas = decoded.canvas;
-              if (decoded.rawPreviewLongSide !== null && decoded.rawPreviewLongSide < SMALL_RAW_PREVIEW) {
-                rawSmallPreviews++;
-              }
-            } catch (error) {
-              const reason = isRawFileName(item.photo.name)
-                ? error instanceof Error && error.message.startsWith("File RAW")
-                  ? error.message
-                  : "File RAW rusak atau tidak bisa dibaca."
-                : "File rusak atau formatnya tidak bisa dibaca browser.";
-              failures.push({ name: item.photo.name, reason });
-              emit({ failed: progress.failed + 1, done: progress.done + 1 });
-              return;
-            }
-            throwIfCancelled(signal);
-
-            let tags: AiTags | null = null;
-            if (aiActive && freeMode && options.geminiPool!.hasAvailable()) {
-              // Mode Gratis: key Gemini milik fotografer, tanpa kredit.
-              tags = await scanWithGemini(await canvasToAiBase64(canvas), options.geminiPool!);
-              if (!options.geminiPool!.hasAvailable()) keysExhausted = true;
-              emit({
-                aiTagged: progress.aiTagged + (tags ? 1 : 0),
-                aiUntagged: progress.aiUntagged + (tags ? 0 : 1),
-              });
-            } else if (aiActive && !freeMode && !outOfCredits) {
-              const scan = await scanVehiclePhoto(session, await canvasToAiBase64(canvas));
-              if (scan.outOfCredits) outOfCredits = true;
-              tags = scan.tags;
-              emit({
-                creditsLeft: scan.creditsLeft ?? progress.creditsLeft,
-                aiTagged: progress.aiTagged + (tags ? 1 : 0),
-                aiUntagged: progress.aiUntagged + (tags || scan.outOfCredits ? 0 : 1),
-                creditsUsed: progress.creditsUsed + (tags ? 1 : 0),
-              });
-            }
-
-            drawWatermark(
-              canvas,
-              settings,
-              options.logo,
-              {
-                fileName: outName,
-                partName: plan.watermarkPartName,
-                exifDate: settings.showTimestamp ? item.displayDate : "",
-              },
-              options.fontFamily,
-            );
-            const jpeg = await canvasToJpeg(canvas, EXPORT_JPEG_QUALITY);
-            releaseCanvas(canvas);
-
-            if (localDir) {
-              await writeOutputFile(localDir, outName, jpeg).catch(() => {
-                localSaveFailed = true;
-              });
-            }
-            const driveFileId = await uploadPhoto(token, targetId, outName, jpeg, item.sourceKey);
-            if (tags && !recordedNames.has(outName)) {
-              recordedNames.add(outName);
-              rows.push({
-                session_id: sessionId,
-                drive_file_id: driveFileId,
-                file_name: outName,
-                exif_time: item.exifTime || null,
-                bike_model: tags.bikeModel,
-                plate_number: tags.plateNumber,
-                bike_color: tags.bikeColor,
-                jacket_color: tags.jacketColor,
-              });
-            }
-            emit({ uploaded: progress.uploaded + 1, done: progress.done + 1 });
-          } catch (error) {
-            if (isFatal(error)) throw error;
-            failures.push({ name: item.photo.name, reason: error instanceof Error ? error.message : "Gagal diproses." });
-            emit({ failed: progress.failed + 1, done: progress.done + 1 });
-          }
-        });
-      } finally {
-        // Juga saat dihentikan / berhenti karena error: foto yang sudah masuk Drive tidak di-scan lagi
-        // di ekspor berikutnya, jadi tag AI-nya harus tercatat sekarang.
-        if (rows.length > 0) await insertPhotoRows(rows).catch(() => 0);
+    const scanOne = async (image: string): Promise<AiTags | null> => {
+      if (freeMode) {
+        // Mode Gratis: key Gemini milik fotografer, tanpa kredit.
+        if (!options.geminiPool!.hasAvailable()) return null;
+        const tags = await scanWithGemini(image, options.geminiPool!, signal);
+        if (!options.geminiPool!.hasAvailable()) keysExhausted = true;
+        emit({ aiTagged: progress.aiTagged + (tags ? 1 : 0), aiUntagged: progress.aiUntagged + (tags ? 0 : 1) });
+        return tags;
       }
+      if (outOfCredits) return null;
+      const scan = await scanVehiclePhoto(session, image);
+      if (scan.outOfCredits) outOfCredits = true;
+      emit({
+        creditsLeft: scan.creditsLeft ?? progress.creditsLeft,
+        aiTagged: progress.aiTagged + (scan.tags ? 1 : 0),
+        aiUntagged: progress.aiUntagged + (scan.tags || scan.outOfCredits ? 0 : 1),
+        creditsUsed: progress.creditsUsed + (scan.tags ? 1 : 0),
+      });
+      return scan.tags;
+    };
+
+    emit({ stage: "photos", message: "Memproses dan mengunggah foto" });
+    try {
+      await eachLimit(tasks, cpuCount + UPLOAD_SLOTS + 2, signal, async ({ ctx, item, outName }) => {
+        emit({ currentFile: outName, batchIndex: ctx.plan.batchNumber, message: `Folder ${ctx.plan.watermarkPartName}` });
+        try {
+          if (ctx.driveFiles.has(outName)) {
+            // Sudah ada di Drive: tidak diproses ulang (tidak memakai kredit lagi).
+            emit({ alreadyOnDrive: progress.alreadyOnDrive + 1, done: progress.done + 1 });
+            return;
+          }
+          const localFile = ctx.localExisting.get(outName);
+          if (localFile) {
+            // Sudah jadi di folder komputer tapi belum di Drive: langsung diunggah, seperti aplikasi.
+            await uploads.use(async () => {
+              throwIfCancelled(signal);
+              await uploadPhoto(token, ctx.targetId, outName, await localFile(), item.sourceKey);
+            });
+            emit({ uploaded: progress.uploaded + 1, done: progress.done + 1 });
+            return;
+          }
+
+          // Jalur prosesor: baca & perkecil, siapkan foto kecil untuk AI, watermark, simpan JPEG.
+          let processed: { jpeg: Blob; aiImage: string | null };
+          try {
+            processed = await cpu.use(async () => {
+              throwIfCancelled(signal);
+              let decoded;
+              try {
+                decoded = await decodePhoto(await item.photo.getFile(), settings.resizePercent);
+              } catch (error) {
+                throw new DecodeError(
+                  isRawFileName(item.photo.name)
+                    ? error instanceof Error && error.message.startsWith("File RAW")
+                      ? error.message
+                      : "File RAW rusak atau tidak bisa dibaca."
+                    : "File rusak atau formatnya tidak bisa dibaca browser.",
+                );
+              }
+              if (decoded.rawPreviewLongSide !== null && decoded.rawPreviewLongSide < SMALL_RAW_PREVIEW) rawSmallPreviews++;
+              const wantsAi = aiActive && (freeMode ? options.geminiPool!.hasAvailable() : !outOfCredits);
+              const aiImage = wantsAi ? await canvasToAiBase64(decoded.canvas) : null;
+              drawWatermark(
+                decoded.canvas,
+                settings,
+                options.logo,
+                { fileName: outName, partName: ctx.plan.watermarkPartName, exifDate: settings.showTimestamp ? item.displayDate : "" },
+                options.fontFamily,
+              );
+              const jpeg = await canvasToJpeg(decoded.canvas, EXPORT_JPEG_QUALITY);
+              releaseCanvas(decoded.canvas);
+              return { jpeg, aiImage };
+            });
+          } catch (error) {
+            if (!(error instanceof DecodeError)) throw error;
+            failures.push({ name: item.photo.name, reason: error.message });
+            emit({ failed: progress.failed + 1, done: progress.done + 1 });
+            return;
+          }
+
+          // Simpan ke komputer, scan AI, dan upload berjalan bersamaan.
+          const localWrite = ctx.localDir
+            ? writeOutputFile(ctx.localDir, outName, processed.jpeg).catch(() => {
+                localSaveFailed = true;
+              })
+            : Promise.resolve();
+          const aiScan = processed.aiImage ? aiLane.use(() => scanOne(processed.aiImage!)) : Promise.resolve(null);
+          const upload = uploads.use(async () => {
+            throwIfCancelled(signal);
+            return uploadPhoto(token, ctx.targetId, outName, processed.jpeg, item.sourceKey);
+          });
+          const [tags, driveFileId] = await Promise.all([aiScan, upload]);
+          await localWrite;
+
+          if (tags && !recordedNames.has(outName)) {
+            recordedNames.add(outName);
+            pendingRows.push({
+              session_id: sessionId,
+              drive_file_id: driveFileId,
+              file_name: outName,
+              exif_time: item.exifTime || null,
+              bike_model: tags.bikeModel,
+              plate_number: tags.plateNumber,
+              bike_color: tags.bikeColor,
+              jacket_color: tags.jacketColor,
+            });
+            await flushRows(false);
+          }
+          emit({ uploaded: progress.uploaded + 1, done: progress.done + 1 });
+        } catch (error) {
+          if (isFatal(error)) throw error;
+          failures.push({ name: item.photo.name, reason: error instanceof Error ? error.message : "Gagal diproses." });
+          emit({ failed: progress.failed + 1, done: progress.done + 1 });
+        }
+      });
+    } finally {
+      // Juga saat dihentikan / berhenti karena error: foto yang sudah masuk Drive tidak di-scan lagi
+      // di ekspor berikutnya, jadi tag AI-nya harus tercatat sekarang.
+      await flushRows(true);
     }
 
     // 5. Jumlah foto sesi (dihitung dari folder Drive, sama dengan aplikasi).

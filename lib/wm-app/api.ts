@@ -27,6 +27,9 @@ export interface OwnedSession {
   session_date: string | null;
   drive_folder_id: string | null;
   deleted_at: string | null;
+  created_at?: string | null;
+  instagram_link?: string | null;
+  total_photos?: number | null;
 }
 
 export class AppApiError extends Error {
@@ -127,6 +130,11 @@ export async function fetchOwnedSessions(session: AppSession): Promise<OwnedSess
     action: "my-sessions",
   });
   return Array.isArray(data.sessions) ? data.sessions : [];
+}
+
+/** Pindahkan sesi ke "Sesi terhapus" (bisa dikembalikan 30 hari), lewat fungsi session-manage. */
+export async function hideOwnedSession(session: AppSession, sessionId: number): Promise<void> {
+  await callFunction("session-manage", { appToken: session.token, sessionId, action: "hide" });
 }
 
 /** Menghidupkan lagi sesi yang ada di "Sesi terhapus" (fungsi session-manage). */

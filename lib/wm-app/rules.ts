@@ -227,6 +227,17 @@ export function sessionFolderName(date: string, location: string): string {
   return name.slice(0, 80).trimEnd();
 }
 
+/**
+ * Foto yang diproses bersamaan saat ekspor: sebanyak inti prosesor, 12 sampai 20. Foto 24 MP butuh
+ * ±200 MB memori selama diproses, jadi kalau browser melaporkan RAM di bawah 8 GB (Chrome/Edge,
+ * angkanya maksimal 8) jumlahnya diturunkan supaya tab tidak kehabisan memori.
+ */
+export function cpuSlots(cores: number, deviceMemoryGb?: number): number {
+  const byCores = Math.min(20, Math.max(12, cores || 12));
+  if (deviceMemoryGb && deviceMemoryGb < 8) return Math.min(byCores, Math.max(2, Math.floor(deviceMemoryGb * 1.5)));
+  return byCores;
+}
+
 export interface ExportSize {
   width: number;
   height: number;

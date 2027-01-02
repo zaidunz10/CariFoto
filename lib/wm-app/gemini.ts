@@ -101,14 +101,90 @@ export async function registerGeminiKey(
   }
 }
 
+/** Jenis batas dari jawaban 429 Google: harian (key ditandai habis) atau per menit (tunggu sebentar). */
+export interface GeminiRateLimit {
+  perMinute: boolean;
+  retryMs: number | null;
+}
+
 /**
- * Scan satu foto dengan key bergiliran: 429 = kuota key habis (ditandai, pindah key), 503 = Google sibuk
- * (coba key lain), error lain juga pindah key. Maksimal 5 percobaan, sama dengan aplikasi.
+ * Baca isi jawaban 429 Gemini (error.details: QuotaFailure.violations[].quotaId dan RetryInfo.retryDelay).
+ * Kalau ada batas harian, atau jenisnya tidak bisa dibaca, dianggap kuota habis seperti aplikasi.
  */
-export async function scanWithGemini(imageBase64: string, pool: GeminiKeyPool): Promise<AiTags | null> {
+export function parseGeminiRateLimit(responseBody: string): GeminiRateLimit {
+  let details: unknown[] = [];
+  try {
+    const parsed = JSON.parse(responseBody)?.error?.details;
+    if (Array.isArray(parsed)) details = parsed;
+  } catch {
+    return { perMinute: false, retryMs: null };
+  }
+  const quotaIds: string[] = [];
+  let retryMs: number | null = null;
+  for (const detail of details) {
+    if (!detail || typeof detail !== "object") continue;
+    const item = detail as { violations?: unknown; retryDelay?: unknown };
+    if (Array.isArray(item.violations)) {
+      for (const violation of item.violations) {
+        const id = (violation as { quotaId?: unknown } | null)?.quotaId;
+        if (typeof id === "string") quotaIds.push(id);
+      }
+    }
+    if (typeof item.retryDelay === "string") {
+      const match = /^(\d+(?:\.\d+)?)s$/.exec(item.retryDelay.trim());
+      if (match) retryMs = Math.round(Number(match[1]) * 1000);
+    }
+  }
+  const daily = quotaIds.some((id) => /PerDay/i.test(id));
+  const minute = quotaIds.some((id) => /PerMinute/i.test(id));
+  return { perMinute: !daily && (minute || (quotaIds.length === 0 && retryMs !== null)), retryMs };
+}
+
+const MINUTE_LIMIT_DEFAULT_MS = 30_000;
+const MINUTE_LIMIT_MAX_MS = 90_000;
+/** Berapa kali satu foto boleh menunggu key yang sedang didinginkan. */
+const MAX_COOLDOWN_WAITS = 8;
+/** Batas jumlah jawaban "batas per menit" untuk satu foto, supaya tidak berputar terus. */
+const MAX_MINUTE_HITS = 12;
+
+function waitOrAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Scan satu foto dengan key bergiliran.
+ * - 429 kuota harian: key ditandai habis, pindah key (sama dengan aplikasi).
+ * - 429 batas per menit: key didinginkan sesuai waktu tunggu dari Google; kalau semua key sedang
+ *   didinginkan, foto ini menunggu lalu mencoba lagi. Dengan 10 scan bersamaan batas per menit
+ *   sering tersentuh, dan key tidak boleh ikut ditandai habis karenanya.
+ * - 503 = Google sibuk, error lain: coba key lain. Maksimal 5 kegagalan.
+ */
+export async function scanWithGemini(imageBase64: string, pool: GeminiKeyPool, signal?: AbortSignal): Promise<AiTags | null> {
   const body = buildGeminiScanPayload(imageBase64);
-  let key = pool.next();
-  for (let attempt = 0; key && attempt < 5; attempt++) {
+  let failures = 0;
+  let waits = 0;
+  let minuteHits = 0;
+  while (failures < 5) {
+    if (signal?.aborted) return null;
+    const key = pool.next();
+    if (!key) {
+      const wait = pool.msUntilReady();
+      if (wait === null || waits >= MAX_COOLDOWN_WAITS) return null;
+      waits++;
+      if (!(await waitOrAbort(Math.min(wait + 250, MINUTE_LIMIT_MAX_MS), signal))) return null;
+      continue;
+    }
     try {
       const response = await callGemini(key.apiKey, body, 60_000);
       if (response.ok) {
@@ -116,16 +192,20 @@ export async function scanWithGemini(imageBase64: string, pool: GeminiKeyPool): 
         return parseAiTags(extractGeminiContent(text) ?? text);
       }
       if (response.status === 429) {
-        pool.markQuotaExceeded(key.id);
-        key = pool.next();
-      } else if (response.status === 503) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        key = pool.next() ?? key;
+        const limit = parseGeminiRateLimit(await response.text().catch(() => ""));
+        if (limit.perMinute) {
+          if (++minuteHits > MAX_MINUTE_HITS) return null;
+          pool.coolDown(key.id, Math.min(Math.max(limit.retryMs ?? MINUTE_LIMIT_DEFAULT_MS, 1000), MINUTE_LIMIT_MAX_MS));
+        } else {
+          pool.markQuotaExceeded(key.id);
+          failures++;
+        }
       } else {
-        key = pool.next();
+        failures++;
+        if (response.status === 503) await waitOrAbort(500, signal);
       }
     } catch {
-      key = pool.next();
+      failures++;
     }
   }
   return null;

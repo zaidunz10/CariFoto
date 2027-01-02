@@ -43,27 +43,46 @@ export function normalizeGeminiKeys(raw: unknown): GeminiKey[] {
 
 /**
  * Key yang dipakai selama satu ekspor: bergiliran di antara key yang aktif dan masih berkuota.
- * Key yang kena batas (HTTP 429) ditandai, lalu key berikutnya dipakai.
+ * Kuota harian habis (HTTP 429): key ditandai dan dilewati. Batas per menit: key hanya didinginkan
+ * sebentar lalu dipakai lagi.
  */
 export class GeminiKeyPool {
   private keys: GeminiKey[];
   private turn = 0;
+  private coolUntil = new Map<string, number>();
 
   constructor(
     keys: GeminiKey[],
     private readonly onChange: (keys: GeminiKey[]) => void = () => undefined,
+    private readonly now: () => number = Date.now,
   ) {
     this.keys = keys.map((key) => ({ ...key }));
   }
 
+  /** Masih ada key yang bisa dipakai (termasuk yang sedang didinginkan). */
   hasAvailable(): boolean {
     return hasAvailableKey(this.keys);
   }
 
+  /** Key berikutnya yang siap dipakai sekarang, atau null kalau semua habis / sedang didinginkan. */
   next(): GeminiKey | null {
+    const time = this.now();
+    const ready = this.keys.filter((key) => isKeyAvailable(key) && (this.coolUntil.get(key.id) ?? 0) <= time);
+    if (ready.length === 0) return null;
+    return ready[this.turn++ % ready.length];
+  }
+
+  /** Batas per menit: key ini tidak dipakai selama `ms`. */
+  coolDown(id: string, ms: number) {
+    this.coolUntil.set(id, Math.max(this.coolUntil.get(id) ?? 0, this.now() + ms));
+  }
+
+  /** Milidetik sampai ada key yang siap lagi; null kalau semua key habis kuota / nonaktif. */
+  msUntilReady(): number | null {
     const available = this.keys.filter(isKeyAvailable);
     if (available.length === 0) return null;
-    return available[this.turn++ % available.length];
+    const time = this.now();
+    return Math.max(0, Math.min(...available.map((key) => (this.coolUntil.get(key.id) ?? 0) - time)));
   }
 
   markQuotaExceeded(id: string) {

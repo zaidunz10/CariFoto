@@ -89,7 +89,10 @@ export default function CreditPanel({
           {aiMode === "paid" && (
             <p className="text-[14px] text-muted">
               Kredit sama dengan di aplikasi HP.{" "}
-              <Link href="/topup" className="font-bold text-ink underline decoration-2 underline-offset-4">
+              <Link
+                href="/topup"
+                className="inline-flex min-h-11 items-center font-bold text-ink underline decoration-2 underline-offset-4"
+              >
                 Isi kredit
               </Link>
             </p>

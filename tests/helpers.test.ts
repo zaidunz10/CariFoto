@@ -66,6 +66,7 @@ import {
   buildAiSourceKey,
   buildBatchPlans,
   computeExportSize,
+  cpuSlots,
   computeScaledDimensions,
   driveFolderIdFromLink,
   extractOpenRouterContent,
@@ -81,7 +82,7 @@ import {
 } from "../lib/wm-app/rules";
 import { findEmbeddedJpegs, readRawMetadata } from "../lib/wm-app/raw";
 import { GeminiKeyPool, maskApiKey, normalizeGeminiKeys, type GeminiKey } from "../lib/wm-app/gemini-keys";
-import { buildGeminiScanPayload, extractGeminiContent, scanWithGemini } from "../lib/wm-app/gemini";
+import { buildGeminiScanPayload, extractGeminiContent, parseGeminiRateLimit, scanWithGemini } from "../lib/wm-app/gemini";
 import { VEHICLE_SCAN_PROMPT, VEHICLE_SCAN_PROMPT_GEMINI } from "../lib/wm-app/rules";
 import { rawExifDate, readExif } from "../lib/wm-app/exif";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../lib/wm-app/settings";
@@ -1569,4 +1570,79 @@ test("gemini: scan pindah key saat 429, tag terbaca dari key berikutnya", async 
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+function gemini429(quotaId: string | null, retryDelay: string | null): string {
+  const details: unknown[] = [];
+  if (quotaId) details.push({ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId }] });
+  if (retryDelay) details.push({ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay });
+  return JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", details } });
+}
+
+test("gemini: jawaban 429 dibedakan batas per menit dan kuota harian", () => {
+  assert.deepEqual(parseGeminiRateLimit(gemini429("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "21s")), {
+    perMinute: true,
+    retryMs: 21000,
+  });
+  assert.deepEqual(parseGeminiRateLimit(gemini429("GenerateContentInputTokensPerModelPerMinute-FreeTier", "2.5s")), {
+    perMinute: true,
+    retryMs: 2500,
+  });
+  assert.equal(parseGeminiRateLimit(gemini429("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "30s")).perMinute, false);
+  // Hanya waktu tunggu tanpa jenis kuota: ditunggu. Tidak bisa dibaca sama sekali: kuota habis (seperti aplikasi).
+  assert.equal(parseGeminiRateLimit(gemini429(null, "10s")).perMinute, true);
+  assert.equal(parseGeminiRateLimit("{}").perMinute, false);
+  assert.equal(parseGeminiRateLimit("bukan json").perMinute, false);
+});
+
+test("gemini: batas per menit mendinginkan key, tidak menandai habis", async () => {
+  let clock = 1_000;
+  const pool = new GeminiKeyPool(
+    [
+      { id: "a", label: "A", apiKey: "AIzaA", isActive: true, isQuotaExceeded: false },
+      { id: "b", label: "B", apiKey: "AIzaB", isActive: true, isQuotaExceeded: false },
+    ],
+    () => undefined,
+    () => clock,
+  );
+  pool.coolDown("a", 5_000);
+  assert.deepEqual([pool.next()?.id, pool.next()?.id], ["b", "b"]);
+  pool.coolDown("b", 2_000);
+  assert.equal(pool.next(), null);
+  assert.equal(pool.msUntilReady(), 2_000);
+  assert.equal(pool.hasAvailable(), true);
+  clock += 2_000;
+  assert.equal(pool.next()?.id, "b");
+  pool.markQuotaExceeded("b");
+  pool.markQuotaExceeded("a");
+  assert.equal(pool.msUntilReady(), null);
+
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    if (calls === 1) return new Response(gemini429("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "0.01s"), { status: 429 });
+    const text = '{"plate_number":null,"bike_model":"Nmax","bike_color":"Hitam","jacket_color":"Hitam"}';
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const single = new GeminiKeyPool([{ id: "a", label: "A", apiKey: "AIzaA", isActive: true, isQuotaExceeded: false }]);
+    const tags = await scanWithGemini("QUJD", single);
+    assert.equal(tags?.bikeModel, "Nmax");
+    assert.equal(calls, 2);
+    assert.equal(single.snapshot()[0].isQuotaExceeded, false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("ekspor: jumlah foto yang diproses bersamaan", () => {
+  assert.equal(cpuSlots(4), 12);
+  assert.equal(cpuSlots(16), 16);
+  assert.equal(cpuSlots(32), 20);
+  assert.equal(cpuSlots(0), 12);
+  assert.equal(cpuSlots(16, 8), 16);
+  assert.equal(cpuSlots(16, 4), 6);
+  assert.equal(cpuSlots(8, 2), 3);
+  assert.equal(cpuSlots(8, 0.5), 2);
 });

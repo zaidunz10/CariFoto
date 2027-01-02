@@ -5,14 +5,24 @@ import { useEffect, useRef, useState } from "react";
 import type { AppSession } from "@/lib/wm-app/api";
 import { fetchLocationSuggestions } from "@/lib/wm-app/api";
 import { fetchDriveAccount, type DriveAccount } from "@/lib/wm-app/drive";
+import {
+  clearDriveAccount,
+  loadDriveAccount,
+  loadExportPrefs,
+  saveDriveAccount,
+  saveExportPrefs,
+} from "@/lib/wm-app/export-prefs";
 import { runExport, ExportStopError, type ExportProgress, type ExportResult } from "@/lib/wm-app/engine";
 import { DriveAuthError, type DriveTokenManager } from "@/lib/wm-app/google";
 import {
   canWriteToFolder,
   ensureWritePermission,
   FolderPickCancelled,
+  loadLastPhotoFolder,
   photoFolderFromFileList,
   pickPhotoFolder,
+  reopenPhotoFolder,
+  type DirectoryHandle,
   type PhotoFolder,
 } from "@/lib/wm-app/local-folder";
 import { GeminiKeyPool, isKeyAvailable, type GeminiKey } from "@/lib/wm-app/gemini-keys";
@@ -20,6 +30,7 @@ import { ensureWatermarkFont } from "@/lib/wm-app/render";
 import { localDateString, parseHuntingDate, sessionFolderName } from "@/lib/wm-app/rules";
 import { activeRootFolder, activeSubFolders, type WmSettings } from "@/lib/wm-app/settings";
 import { Notice, PrimaryButton, SecondaryButton, SwitchField, TextField } from "./fields";
+import PhotoGrid from "./PhotoGrid";
 
 const numberFormat = new Intl.NumberFormat("id-ID");
 
@@ -58,12 +69,17 @@ export default function ExportPanel({
   const abortRef = useRef<AbortController | null>(null);
   const [folder, setFolder] = useState<PhotoFolder | null>(null);
   const [folderState, setFolderState] = useState<{ loading: boolean; error: string }>({ loading: false, error: "" });
-  const [location, setLocation] = useState("");
+  // Pilihan yang diingat browser (lokasi terakhir, saklar AI, simpan ke folder komputer).
+  const [initialPrefs] = useState(() => loadExportPrefs());
+  const [location, setLocation] = useState(initialPrefs.location);
   const [huntingDate, setHuntingDate] = useState(() => localDateString());
-  const [useAi, setUseAi] = useState(true);
-  const [saveLocal, setSaveLocal] = useState(true);
-  const [driveEmail, setDriveEmail] = useState("");
-  const [driveQuota, setDriveQuota] = useState<DriveAccount | null>(null);
+  const [useAi, setUseAi] = useState(initialPrefs.useAi);
+  const [saveLocal, setSaveLocal] = useState(initialPrefs.saveLocal);
+  // Akun Drive yang terakhir terhubung: tetap dianggap terhubung, izinnya diperpanjang saat mulai ekspor.
+  const [rememberedDrive] = useState(() => loadDriveAccount(session.email));
+  const [driveEmail, setDriveEmail] = useState(rememberedDrive?.email ?? "");
+  const [driveQuota, setDriveQuota] = useState<DriveAccount | null>(rememberedDrive);
+  const [lastFolder, setLastFolder] = useState<{ name: string; handle: DirectoryHandle } | null>(null);
   const [locationSuggestions, setLocationSuggestions] = useState<string[] | null>(null);
   const [driveError, setDriveError] = useState("");
   const [connecting, setConnecting] = useState(false);
@@ -92,6 +108,43 @@ export default function ExportPanel({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    saveExportPrefs({ location, useAi, saveLocal });
+  }, [location, useAi, saveLocal]);
+
+  // Folder foto terakhir: langsung dibuka kalau browser masih memberi izin, kalau tidak tampil tombol "Buka lagi".
+  useEffect(() => {
+    let cancelled = false;
+    loadLastPhotoFolder()
+      .then(async (last) => {
+        if (!last || cancelled) return;
+        const reopened = await reopenPhotoFolder(last.handle, false).catch(() => null);
+        if (cancelled) return;
+        if (reopened) setFolder(reopened);
+        else setLastFolder(last);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sisa penyimpanan Drive diperbarui diam-diam kalau izin Drive masih berlaku.
+  useEffect(() => {
+    if (!rememberedDrive || !driveTokens.hasValidToken(10_000)) return;
+    let cancelled = false;
+    fetchDriveAccount(driveTokens.getToken)
+      .then((account) => {
+        if (cancelled || account.email !== session.email) return;
+        setDriveQuota(account);
+        saveDriveAccount({ ...account, checkedAt: Date.now() });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [rememberedDrive, driveTokens, session.email]);
 
   // Jangan sampai tab tertutup di tengah ekspor.
   useEffect(() => {
@@ -122,6 +175,7 @@ export default function ExportPanel({
     try {
       const picked = await pickPhotoFolder();
       setFolder(picked);
+      setLastFolder(null);
       setResult(null);
       setFolderState({ loading: false, error: "" });
     } catch (error) {
@@ -130,6 +184,31 @@ export default function ExportPanel({
         error: error instanceof FolderPickCancelled ? "" : error instanceof Error ? error.message : "Folder tidak bisa dibuka.",
       });
     }
+  }
+
+  async function reopenLastFolder() {
+    if (!lastFolder) return;
+    setFolderState({ loading: true, error: "" });
+    try {
+      const reopened = await reopenPhotoFolder(lastFolder.handle, true);
+      if (reopened) {
+        setFolder(reopened);
+        setLastFolder(null);
+        setFolderState({ loading: false, error: "" });
+      } else {
+        setFolderState({ loading: false, error: "Browser belum diizinkan membuka folder itu. Klik lagi lalu pilih Izinkan." });
+      }
+    } catch (error) {
+      setLastFolder(null);
+      setFolderState({ loading: false, error: error instanceof Error ? error.message : "Folder tidak bisa dibuka." });
+    }
+  }
+
+  function disconnectDrive() {
+    driveTokens.forget();
+    clearDriveAccount();
+    setDriveEmail("");
+    setDriveQuota(null);
   }
 
   async function connectDrive() {
@@ -149,6 +228,7 @@ export default function ExportPanel({
       }
       setDriveEmail(account.email || session.email);
       setDriveQuota(account);
+      saveDriveAccount({ ...account, email: account.email || session.email, checkedAt: Date.now() });
     } catch (error) {
       setDriveError(error instanceof Error ? error.message : "Google Drive belum terhubung.");
     } finally {
@@ -185,10 +265,22 @@ export default function ExportPanel({
       setFormError("Browser belum diizinkan menyimpan ke folder ini. Izinkan, atau matikan 'Simpan juga ke folder komputer'.");
       return;
     }
-    if (!driveTokens.hasValidToken()) {
-      setFormError("Hubungkan Google Drive dulu.");
-      setDriveEmail("");
-      return;
+    if (!driveTokens.hasValidToken(10 * 60_000)) {
+      if (!driveEmail) {
+        setFormError("Hubungkan Google Drive dulu.");
+        return;
+      }
+      // Akun sudah pernah terhubung: izin diperpanjang otomatis (jendela Google muncul sebentar).
+      try {
+        await driveTokens.requestFromClick();
+      } catch (error) {
+        setFormError(
+          error instanceof DriveAuthError
+            ? `${error.message} Klik Mulai lagi, atau hubungkan ulang Google Drive.`
+            : "Izin Google Drive belum diperpanjang. Klik Mulai lagi.",
+        );
+        return;
+      }
     }
 
     const controller = new AbortController();
@@ -278,6 +370,11 @@ export default function ExportPanel({
                 />
               </label>
             )}
+            {!folder && lastFolder && (
+              <SecondaryButton onClick={reopenLastFolder} disabled={running || folderState.loading}>
+                Buka lagi folder &quot;{lastFolder.name}&quot;
+              </SecondaryButton>
+            )}
             {folder && (
               <p className="text-[15px] text-ink">
                 <span className="font-bold">{folder.name}</span>: {numberFormat.format(folder.photos.length)} foto
@@ -285,6 +382,7 @@ export default function ExportPanel({
               </p>
             )}
           </div>
+          {folder && folder.photos.length > 0 && <PhotoGrid key={folder.name} photos={folder.photos} />}
           {folderState.error && (
             <div className="mt-3">
               <Notice tone="error">{folderState.error}</Notice>
@@ -375,7 +473,20 @@ export default function ExportPanel({
               <p className="mt-2 text-[15px] text-ink">
                 Terhubung sebagai <span className="font-bold">{driveEmail}</span>.
               </p>
+              {!driveTokens.hasValidToken(10 * 60_000) && (
+                <p className="mt-1 text-[14px] text-muted">
+                  Izin Drive diperpanjang otomatis saat kamu klik Mulai (jendela Google muncul sebentar).
+                </p>
+              )}
               {driveQuota && <DriveStorage quota={driveQuota} />}
+              <button
+                type="button"
+                onClick={disconnectDrive}
+                disabled={running}
+                className="mt-2 min-h-11 rounded-md px-1 text-[14px] font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3 disabled:opacity-50"
+              >
+                Putuskan atau ganti akun Drive
+              </button>
             </>
           ) : (
             <>

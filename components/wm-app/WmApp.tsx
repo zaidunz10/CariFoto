@@ -13,18 +13,21 @@ import {
   type AppSession,
   type PhotographerProfile,
 } from "@/lib/wm-app/api";
-import { DriveTokenManager, renderGoogleSignInButton, signOutGoogle } from "@/lib/wm-app/google";
+import { DriveTokenManager, forgetStoredDriveToken, renderGoogleSignInButton, signOutGoogle } from "@/lib/wm-app/google";
+import { loadDriveAccount } from "@/lib/wm-app/export-prefs";
 import { loadGeminiKeys, saveGeminiKeys, type GeminiKey } from "@/lib/wm-app/gemini-keys";
 import { deleteLogoBlob, loadLogoBlob, saveLogoBlob } from "@/lib/wm-app/logo-store";
 import { loadSettings, normalizeSettings, saveSettings, type WmSettings } from "@/lib/wm-app/settings";
 import CreditPanel from "./CreditPanel";
+import DashboardPanel from "./DashboardPanel";
 import ExportPanel from "./ExportPanel";
 import { Notice } from "./fields";
 import FolderPanel from "./FolderPanel";
 import WatermarkPanel from "./WatermarkPanel";
 
-type Tab = "export" | "watermark" | "ai" | "folder";
+type Tab = "dashboard" | "export" | "watermark" | "ai" | "folder";
 const TABS: Array<{ key: Tab; label: string }> = [
+  { key: "dashboard", label: "Dashboard" },
   { key: "export", label: "Ekspor" },
   { key: "watermark", label: "Watermark" },
   { key: "ai", label: "Kredit AI" },
@@ -40,6 +43,7 @@ export default function WmApp({ watermarkFont, googleClientId }: { watermarkFont
   const logout = useCallback((notice = "") => {
     clearAppSession();
     signOutGoogle();
+    forgetStoredDriveToken();
     setSession(null);
     setLoginNotice(notice);
   }, []);
@@ -176,7 +180,8 @@ function Workspace({
   watermarkFont: string;
   onLoginExpired: (notice?: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("export");
+  const [tab, setTab] = useState<Tab>("dashboard");
+  const [exportsFinished, setExportsFinished] = useState(0);
   const [settings, setSettings] = useState<WmSettings>(() => loadSettings());
   const [profile, setProfile] = useState<PhotographerProfile | null>(null);
   const [profileError, setProfileError] = useState("");
@@ -222,7 +227,6 @@ function Workspace({
     };
   }, [session, applyProfileResult]);
 
-  useEffect(() => () => driveTokens.revoke(), [driveTokens]);
 
   // Logo dari penyimpanan browser.
   const showLogo = useCallback(async (blob: Blob | null) => {
@@ -351,6 +355,19 @@ function Workspace({
         })}
       </div>
 
+      {tab === "dashboard" && (
+        <div id="panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" className="pt-8">
+          <DashboardPanel
+            session={session}
+            credits={profile ? profile.credits : null}
+            instagram={settings.instagram}
+            driveAccount={loadDriveAccount(session.email)}
+            refreshKey={exportsFinished}
+            onStartExport={() => setTab("export")}
+            onLoginExpired={(message) => onLoginExpired(message)}
+          />
+        </div>
+      )}
       {/* Panel Ekspor tetap terpasang saat pindah tab, supaya ekspor yang berjalan tidak terputus. */}
       <div id="panel-export" role="tabpanel" aria-labelledby="tab-export" hidden={tab !== "export"} className="pt-8">
         <ExportPanel
@@ -364,7 +381,10 @@ function Workspace({
           geminiKeys={geminiKeys}
           onGeminiKeysChange={updateGeminiKeys}
           onOpenAiTab={() => setTab("ai")}
-          onExportFinished={refreshProfile}
+          onExportFinished={() => {
+            refreshProfile();
+            setExportsFinished((n) => n + 1);
+          }}
           onLoginExpired={(message) => onLoginExpired(message)}
         />
       </div>
@@ -399,7 +419,7 @@ function Workspace({
           <FolderPanel settings={settings} onChange={updateSettings} />
         </div>
       )}
-      {tab !== "export" && (
+      {(tab === "watermark" || tab === "ai" || tab === "folder") && (
         <p className="mt-8 border-t border-line pt-4 text-[14px] text-muted">
           Pengaturan tersimpan otomatis di browser ini. Pengaturan di HP tidak ikut berubah.
         </p>

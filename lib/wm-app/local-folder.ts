@@ -1,6 +1,9 @@
 // Folder foto di komputer. Chrome/Edge: File System Access API (bisa membaca dan menyimpan hasil
 // ke folder yang sama, seperti aplikasi HP). Browser lain: pilih folder lewat <input> (hanya baca).
+import { idbGet, idbPut } from "./idb";
 import { IMAGE_FILE_REGEX, isRawFileName, isSupportedPhotoName, selectSourcePhotos } from "./rules";
+
+const LAST_FOLDER_KEY = "lastPhotoFolder";
 
 export interface SourcePhoto {
   name: string;
@@ -9,7 +12,7 @@ export interface SourcePhoto {
   getFile: () => Promise<File>;
 }
 
-interface DirectoryHandle {
+export interface DirectoryHandle {
   kind: "directory";
   name: string;
   values: () => AsyncIterable<DirectoryHandle | FileEntryHandle>;
@@ -64,7 +67,37 @@ export async function pickPhotoFolder(): Promise<PhotoFolder> {
     if (error instanceof DOMException && error.name === "AbortError") throw new FolderPickCancelled();
     throw new Error("Folder tidak bisa dibuka. Pilih folder lain, atau izinkan akses folder di browser.");
   }
+  // Diingat supaya setelah halaman dimuat ulang tidak perlu mencari folder lagi.
+  await idbPut(LAST_FOLDER_KEY, handle).catch(() => undefined);
   return { kind: "handle", name: handle.name, handle, ...withCounts(await listPhotos(handle)) };
+}
+
+/** Folder foto terakhir yang dipilih di browser ini (Chrome/Edge), tanpa membukanya. */
+export async function loadLastPhotoFolder(): Promise<{ name: string; handle: DirectoryHandle } | null> {
+  if (!canWriteToFolder()) return null;
+  const handle = await idbGet<DirectoryHandle>(LAST_FOLDER_KEY);
+  return handle && handle.kind === "directory" ? { name: handle.name, handle } : null;
+}
+
+/**
+ * Buka lagi folder terakhir. `askPermission` = boleh memunculkan permintaan izin browser (harus dari
+ * klik). Tanpa izin: null (tampilkan tombol "Buka lagi").
+ */
+export async function reopenPhotoFolder(
+  handle: DirectoryHandle,
+  askPermission: boolean,
+): Promise<PhotoFolder | null> {
+  const options = { mode: "readwrite" as const };
+  let state = await handle.queryPermission?.(options).catch(() => "denied" as PermissionState);
+  if (state !== "granted" && askPermission) {
+    state = await handle.requestPermission?.(options).catch(() => "denied" as PermissionState);
+  }
+  if (state !== "granted") return null;
+  try {
+    return { kind: "handle", name: handle.name, handle, ...withCounts(await listPhotos(handle)) };
+  } catch {
+    throw new Error("Folder terakhir tidak bisa dibuka lagi (mungkin sudah dipindah atau dihapus). Pilih folder lagi.");
+  }
 }
 
 async function listPhotos(handle: DirectoryHandle): Promise<SourcePhoto[]> {
