@@ -6,7 +6,6 @@ import {
   CONTACT_PHONE_DISPLAY,
   INSTAGRAM_URL,
 } from "@/lib/site";
-import { InfoLinks } from "@/components/InfoPage";
 
 // Short visible text for search engines and new visitors. Google ranks on what is
 // on the page, not on the meta keywords tag, so the main search terms live here.
@@ -162,8 +161,6 @@ export default function HomeSeoText({
         </a>
         .
       </p>
-
-      <InfoLinks className="mt-4 text-xs" />
 
       <script
         type="application/ld+json"

@@ -102,6 +102,10 @@ export default function TermsPage() {
         </a>
         .
       </p>
+      <p>
+        Penjelasan lengkap tentang data yang kami pakai ada di{" "}
+        <Link href="/privasi">Kebijakan Privasi</Link>.
+      </p>
 
       <h2>6. Untuk fotografer</h2>
       <p>

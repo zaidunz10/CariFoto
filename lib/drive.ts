@@ -555,6 +555,26 @@ export function getPlateMatchDetails(
   return best;
 }
 
+/** Kunci satu pencarian plat ("d  5421 " -> "D 5421"), sama di browser dan server. */
+export function plateQueryKey(query: string): string {
+  return query.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Cocok plat untuk satu foto. Di browser teks plat tidak pernah ada; yang ada hasil cocok dari
+ * server (plate_match) untuk pencarian plate_match_query. Di server teks plat dipakai langsung.
+ */
+export function resolvePlateMatch(
+  metadata: Pick<PhotoMetadata, "plate_number" | "plate_match" | "plate_match_query">,
+  query: string,
+): PlateMatchDetails | null {
+  if (!query.trim()) return { baseScore: 0, uncertainty: 0 };
+  if (metadata.plate_match_query !== undefined && metadata.plate_match_query === plateQueryKey(query)) {
+    return metadata.plate_match ?? null;
+  }
+  return getPlateMatchDetails(metadata.plate_number, query);
+}
+
 /**
  * Scores how closely a plate number matches a user query (-1 = no match, 0 = 100% exact).
  * Supports slash-separated candidates (ranking single matches before uncertain variants),
@@ -623,9 +643,7 @@ export function filterAndRankPhotos(
     const metadata = metadataByDriveId.get(drivePhoto.id);
     if (!metadata) continue;
 
-    const plateDetails = plateQuery
-      ? getPlateMatchDetails(metadata.plate_number, plateQuery)
-      : { baseScore: 0, uncertainty: 0 };
+    const plateDetails = resolvePlateMatch(metadata, plateQuery);
     if (!plateDetails) continue;
 
     const modelScore = getBikeModelMatchScore(

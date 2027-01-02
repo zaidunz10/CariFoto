@@ -594,8 +594,14 @@ test("bike model matching handles brand prefixes, punctuation, and model familie
     bike_color: "Biru",
     jacket_color: "Biru",
   });
-  assert.ok(orFilter?.includes("plate_number.ilike.*6420*"));
+  // Browser tidak boleh menyaring kolom plat (hanya server yang bisa membacanya).
+  assert.ok(!orFilter?.includes("plate_number"));
   assert.ok(orFilter?.toLowerCase().includes("bike_model.ilike.*bmw r1250gs*"));
+  const serverFilter = buildSupabaseScanOrFilter(
+    { plate_number: "D 6420 ZDO", bike_model: "BMW R1200GS/BMW R1250GS", bike_color: "Biru", jacket_color: "Biru" },
+    { includePlate: true },
+  );
+  assert.ok(serverFilter?.includes("plate_number.ilike.*6420*"));
 });
 
 test("in-app browser detection and Chrome intent URLs handle Instagram Android/iOS", () => {

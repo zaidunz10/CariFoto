@@ -67,6 +67,16 @@ body {
   max-width: 100%;
 }
 
+/* clip tetap memotong konten yang melebar ke samping, tapi tidak menjadikan body area gulir
+   sendiri, jadi elemen "sticky" (bilah judul sesi di HP) benar-benar menempel. Browser lama
+   yang belum kenal clip tetap memakai hidden di atas. */
+@supports (overflow-x: clip) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+}
+
 /* Sembunyikan scrollbar di HP/Browser tapi tetap bisa di-scroll */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

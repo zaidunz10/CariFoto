@@ -62,7 +62,7 @@ export function toBrowserSession(session: Session): Session {
  * users or sessions.photographer_id (supabase/migrations/20261218_private_chat_step2.sql in
  * the app repo), only this key can. Falls back to the public key while it is not set.
  */
-function getServerSupabaseClient() {
+export function getServerSupabaseClient() {
   return getServiceSupabaseClient() ?? getAnonServerClient();
 }
 

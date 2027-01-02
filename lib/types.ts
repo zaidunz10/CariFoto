@@ -26,10 +26,17 @@ export interface PhotoMetadata {
   file_name?: string | null;
   exif_time?: string | null;
   created_at?: string | null;
+  /** Hanya ada di server. Browser tidak pernah menerima teks plat (lihat /api/plate-match). */
   plate_number?: string | null;
   bike_model?: string | null;
   bike_color?: string | null;
   jacket_color?: string | null;
+  /**
+   * Hasil cocok plat dari server untuk pencarian `plate_match_query` (null = plat tidak cocok).
+   * Dipakai pengganti plate_number saat mencocokkan di browser.
+   */
+  plate_match?: { baseScore: number; uncertainty: number } | null;
+  plate_match_query?: string;
 }
 
 export interface DriveItem {

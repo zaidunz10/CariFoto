@@ -1,7 +1,5 @@
 "use client";
 
-import AdBanner from "@/components/AdBanner";
-import { ADSENSE_CLIENT, ADSENSE_SLOT_SESSION_LIST } from "@/lib/adsense";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +9,9 @@ import PhotographerAppCta from "@/components/PhotographerAppCta";
 import ManualPhotoSearch from "@/components/ManualPhotoSearch";
 import SiteHeader from "@/components/SiteHeader";
 import PhotoPreviewModal from "@/components/PhotoPreviewModal";
+import ReportPhotoDialog from "@/components/ReportPhotoDialog";
+import SharePhotoDialog from "@/components/SharePhotoDialog";
+import AlertDialog from "@/components/AlertDialog";
 import StatusToast from "@/components/ui/StatusToast";
 import { PickerField, PickerOption } from "@/components/ui/Picker";
 import {
@@ -21,6 +22,7 @@ import {
   type MotorSearchMode,
 } from "@/components/MotorSearch";
 import {
+  BellIcon,
   CalendarIcon,
   ChatIcon,
   ChevronRightIcon,
@@ -51,11 +53,13 @@ import PhotographerAvatar from "@/components/PhotographerAvatar";
 import { photographerSlug } from "@/lib/photographers";
 import { buildLiveChatSignalForPhotos } from "@/lib/chat";
 import { downloadPhotoCrossPlatform } from "@/lib/client-download";
-import { getPhotoImageUrl } from "@/lib/drive";
+import { getPhotoImageUrl, plateQueryKey } from "@/lib/drive";
+import { attachPlateMatches, BROWSER_PHOTO_COLUMNS, mergePlateRows } from "@/lib/plate-privacy";
+import { fetchPlateMatches } from "@/lib/plate-search-client";
 import { BROWSER_SESSION_COLUMNS } from "@/lib/session-columns";
 import { supabase } from "@/lib/supabase";
 import type { PhotoMetadata, Session } from "@/lib/types";
-import { listLocations, MIN_SESSIONS_FOR_INDEX } from "@/lib/locations";
+import { listLocations, locationSlug, MIN_SESSIONS_FOR_INDEX } from "@/lib/locations";
 import {
   buildSupabaseScanOrFilter,
   rankGlobalPhotosByScan,
@@ -95,8 +99,8 @@ function clampRatio(ratio: number): number {
 }
 
 
-const PHOTO_METADATA_COLUMNS =
-  "id,session_id,drive_file_id,file_name,exif_time,plate_number,bike_model,bike_color,jacket_color";
+// Tanpa plate_number: teks plat hanya dibaca server (/api/plate-match).
+const PHOTO_METADATA_COLUMNS = BROWSER_PHOTO_COLUMNS;
 const SUPABASE_PAGE_SIZE = 1000;
 // Session cards rendered at first; the rest appear with "Tampilkan lebih banyak".
 // Rendering every session made the home page ~500 KB. Location pages link all sessions.
@@ -158,7 +162,7 @@ export default function HomeClient({
   // type plate/model/colours (manual). Both search every photographer's photos in scope.
   const [isMotorSearchOpen, setIsMotorSearchOpen] = useState<boolean>(false);
   const [motorSearchMode, setMotorSearchMode] =
-    useState<MotorSearchMode>("scan");
+    useState<MotorSearchMode>("manual");
   const [scanResult, setScanResult] = useState<ScannedVehicleJson | null>(null);
   // Foto motor hanya dicocokkan di satu lokasi + satu tanggal: pilihan yang sama dengan
   // kolom Lokasi & Tanggal di atas, jadi cakupannya mengikuti kolom itu.
@@ -181,6 +185,9 @@ export default function HomeClient({
   const [metadataError, setMetadataError] = useState<string | null>(null);
   const [selectedScanPhoto, setSelectedScanPhoto] =
     useState<GlobalScanRankedPhoto | null>(null);
+  const [shareScanPhoto, setShareScanPhoto] = useState<GlobalScanRankedPhoto | null>(null);
+  const [reportScanPhoto, setReportScanPhoto] = useState<GlobalScanRankedPhoto | null>(null);
+  const [alertOpen, setAlertOpen] = useState(false);
   const [downloadingScanPhotoId, setDownloadingScanPhotoId] = useState<
     string | null
   >(null);
@@ -480,7 +487,8 @@ export default function HomeClient({
       .map((s) => s.id)
       .sort((a, b) => a - b)
       .join(",");
-    return `SCOPED::${ids}`;
+    // Plat dicocokkan server per pencarian, jadi plat ikut menentukan data yang dimuat.
+    return `SCOPED::${ids}::${plateQueryKey(scanResult.plate_number || "")}`;
   }, [scanResult, scanScopeMode, scanTargetSessions]);
 
   const scanTargetSessionsById = useMemo(
@@ -503,7 +511,8 @@ export default function HomeClient({
         setIsLoadingMetadata(true);
         setMetadataError(null);
 
-        const rows: PhotoMetadata[] = [];
+        let rows: PhotoMetadata[] = [];
+        const plateKey = plateQueryKey(scanResult!.plate_number || "");
 
         if (scanScopeMode === "global") {
           const orFilter = buildSupabaseScanOrFilter(scanResult!);
@@ -523,6 +532,9 @@ export default function HomeClient({
               rows.push(...batch);
               if (batch.length < SUPABASE_PAGE_SIZE) break;
             }
+          }
+          if (plateKey) {
+            rows = mergePlateRows(rows, await fetchPlateMatches(plateKey, { global: true }), plateKey);
           }
         } else {
           const sessionIds = scanTargetSessions.map((s) => s.id);
@@ -546,6 +558,9 @@ export default function HomeClient({
               rows.push(...batch);
               if (batch.length < SUPABASE_PAGE_SIZE) break;
             }
+          }
+          if (plateKey) {
+            rows = attachPlateMatches(rows, await fetchPlateMatches(plateKey, { sessionIds }), plateKey);
           }
         }
 
@@ -1218,6 +1233,16 @@ export default function HomeClient({
             >
               Ubah ciri motor
             </button>
+            {selectedLocation && selectedDate && (
+              <button
+                type="button"
+                onClick={() => setAlertOpen(true)}
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-ink bg-white px-5 text-base font-bold text-ink hover:bg-paper"
+              >
+                <BellIcon className="h-5 w-5" />
+                Kabari saya kalau ada foto baru
+              </button>
+            )}
             <button
               type="button"
               onClick={showSessions}
@@ -1351,9 +1376,9 @@ export default function HomeClient({
                             {item.matchPercent}%
                           </span>
                         )}
-                        {item.metadata.plate_number && (
+                        {scanResult.plate_number && item.metadata.plate_match && (
                           <span className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md bg-ink/85 px-2 py-0.5 text-sm font-bold text-white [@media(hover:hover)]:group-hover:opacity-0">
-                            {item.metadata.plate_number}
+                            Plat cocok
                           </span>
                         )}
                       </li>
@@ -1695,12 +1720,6 @@ export default function HomeClient({
           </section>
         )}
 
-        <AdBanner
-          client={ADSENSE_CLIENT}
-          slot={ADSENSE_SLOT_SESSION_LIST}
-          className="mt-8"
-        />
-
         <PhotographerAppCta className="mt-10" />
 
         {!isLocationPage && <HomeSeoText locations={popularLocations} />}
@@ -1723,6 +1742,8 @@ export default function HomeClient({
           onPrev={goToPreviousScanPhoto}
           onNext={goToNextScanPhoto}
           onClose={() => setSelectedScanPhoto(null)}
+          onShare={() => setShareScanPhoto(selectedScanPhoto)}
+          onReport={() => setReportScanPhoto(selectedScanPhoto)}
           title={selectedScanHandle ? `@${selectedScanHandle}` : selectedScanPhoto.session.location}
           subtitle={[
             selectedScanPhoto.session.location,
@@ -1737,7 +1758,9 @@ export default function HomeClient({
               .map((clock) => `Jam ${clock}`),
           ]}
           details={[
-            { label: "Plat nomor", value: selectedScanPhoto.metadata.plate_number || "Belum terbaca" },
+            ...(scanResult?.plate_number && selectedScanPhoto.metadata.plate_match
+              ? [{ label: "Plat nomor", value: "Cocok dengan pencarianmu" }]
+              : []),
             { label: "Model motor", value: selectedScanPhoto.metadata.bike_model || "-" },
             { label: "Warna motor", value: selectedScanPhoto.metadata.bike_color || "-" },
             { label: "Warna jaket", value: selectedScanPhoto.metadata.jacket_color || "-" },
@@ -1800,6 +1823,39 @@ export default function HomeClient({
         }}
         onClose={() => setPendingWhatsApp(null)}
       />
+
+      {shareScanPhoto && (
+        <SharePhotoDialog
+          key={shareScanPhoto.photo.id}
+          sessionId={shareScanPhoto.session.id}
+          driveFileId={shareScanPhoto.photo.id}
+          location={shareScanPhoto.session.location}
+          onClose={() => setShareScanPhoto(null)}
+        />
+      )}
+      {alertOpen && selectedLocation && selectedDate && (
+        <AlertDialog
+          locationSlug={locationSlug(selectedLocation)}
+          locationLabel={selectedLocation}
+          date={selectedDate}
+          criteria={{
+            bikeModel: scanResult?.bike_model ?? null,
+            bikeColor: scanResult?.bike_color ?? null,
+            jacketColor: scanResult?.jacket_color ?? null,
+            plate: scanResult?.plate_number ?? null,
+          }}
+          onClose={() => setAlertOpen(false)}
+        />
+      )}
+      {reportScanPhoto && (
+        <ReportPhotoDialog
+          key={reportScanPhoto.photo.id}
+          sessionId={reportScanPhoto.session.id}
+          driveFileId={reportScanPhoto.photo.id}
+          fileName={reportScanPhoto.photo.name}
+          onClose={() => setReportScanPhoto(null)}
+        />
+      )}
 
       <LiveChatWidget
         sessions={sessions}

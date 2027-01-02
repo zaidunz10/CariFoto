@@ -67,6 +67,28 @@ export default function DashboardPanel({
   const [notice, setNotice] = useState("");
   const [confirmHide, setConfirmHide] = useState<OwnedSession | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [hiddenPhotos, setHiddenPhotos] = useState<
+    Array<{ drive_file_id: string; session_id: number | null; file_name: string | null; hidden_at: string }>
+  >([]);
+
+  // Foto di sesi ini yang disembunyikan admin karena permintaan rider.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/my-hidden-photos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appToken: session.token }),
+      cache: "no-store",
+    })
+      .then((response) => (response.ok ? response.json() : { hidden: [] }))
+      .then((json: { hidden?: unknown }) => {
+        if (!cancelled) setHiddenPhotos(Array.isArray(json.hidden) ? json.hidden : []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [session, refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +180,33 @@ export default function DashboardPanel({
           Ekspor foto baru
         </PrimaryButton>
       </section>
+
+      {hiddenPhotos.length > 0 && (
+        <section aria-labelledby="foto-disembunyikan" className="rounded-2xl border-[1.5px] border-danger/60 bg-white p-4 sm:p-5">
+          <h2 id="foto-disembunyikan" className="text-[19px] font-extrabold text-ink">
+            Foto yang disembunyikan karena permintaan rider ({numberFormat.format(hiddenPhotos.length)})
+          </h2>
+          <p className="mt-1 text-[15px] text-muted">
+            Foto ini sudah tidak tampil di CariFoto. Hapus juga dari folder Google Drive-mu, supaya tidak bisa
+            dibuka lewat link folder.
+          </p>
+          <ul className="mt-3 divide-y divide-line">
+            {hiddenPhotos.map((photo) => {
+              const owner = (sessions ?? []).find((s) => s.id === photo.session_id);
+              return (
+                <li key={photo.drive_file_id} className="py-2.5">
+                  <p className="break-all text-base font-bold text-ink">{photo.file_name || photo.drive_file_id}</p>
+                  {owner && (
+                    <p className="text-sm text-muted">
+                      {[owner.location, owner.session_date?.slice(0, 10)].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section aria-labelledby="studio">
         <h2 id="studio" className="text-[19px] font-extrabold text-ink">

@@ -2,8 +2,8 @@ import {
   getBikeModelMatchScore,
   getCandidateMatchScore,
   getModelFamilySearchTerms,
-  getPlateMatchDetails,
   parseTimeToMinutes,
+  resolvePlateMatch,
   sanitizePlateSearchInput,
   splitCandidateValues,
 } from "./drive";
@@ -243,10 +243,7 @@ export function scorePhotoAgainstScan(
 
   if (scan.plate_number) {
     totalWeight += WEIGHTS.plate;
-    const plateDetails = getPlateMatchDetails(
-      metadata.plate_number,
-      scan.plate_number,
-    );
+    const plateDetails = resolvePlateMatch(metadata, scan.plate_number);
     if (plateDetails) {
       plateMatched = true;
       earnedWeight +=
@@ -417,6 +414,7 @@ export function rankGlobalPhotosByScan(
  */
 export function buildSupabaseScanOrFilter(
   scan: ScannedVehicleJson,
+  options: { includePlate?: boolean } = {},
 ): string | null {
   const clauses: string[] = [];
   const seen = new Set<string>();
@@ -435,7 +433,9 @@ export function buildSupabaseScanOrFilter(
     clauses.push(clause);
   };
 
-  if (scan.plate_number) {
+  // Kolom plat hanya bisa dibaca server. Browser mencari tanpa plat; baris yang cocok platnya
+  // datang dari /api/plate-match (server memakai filter plat yang sama).
+  if (options.includePlate && scan.plate_number) {
     for (const plateCandidate of splitCandidateValues(scan.plate_number)) {
       const cleaned = sanitizePlateSearchInput(plateCandidate);
       const tokens = cleaned.split(/\s+/).filter(Boolean);
@@ -468,4 +468,12 @@ export function buildSupabaseScanOrFilter(
   }
 
   return clauses.length > 0 ? clauses.slice(0, 40).join(",") : null;
+}
+
+/** Filter plat saja (server): sama dengan bagian plat di buildSupabaseScanOrFilter. */
+export function buildPlateOnlyOrFilter(plate: string): string | null {
+  return buildSupabaseScanOrFilter(
+    { plate_number: plate, bike_model: null, bike_color: null, jacket_color: null },
+    { includePlate: true },
+  );
 }

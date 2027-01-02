@@ -1,7 +1,5 @@
 "use client";
 
-import AdBanner from "@/components/AdBanner";
-import { ADSENSE_CLIENT, ADSENSE_SLOT_SESSION_PAGE } from "@/lib/adsense";
 import {
   useCallback,
   useEffect,
@@ -23,6 +21,9 @@ import LiveChatWidget, {
 import VehicleScanPanel from "@/components/VehicleScanPanel";
 import ViewportPhoto from "@/components/ViewportPhoto";
 import PhotoPreviewModal from "@/components/PhotoPreviewModal";
+import ReportPhotoDialog from "@/components/ReportPhotoDialog";
+import AlertDialog from "@/components/AlertDialog";
+import SharePhotoDialog from "@/components/SharePhotoDialog";
 import StatusToast from "@/components/ui/StatusToast";
 import { PickerField, PickerOption } from "@/components/ui/Picker";
 import {
@@ -34,6 +35,7 @@ import {
   type MotorSearchMode,
 } from "@/components/MotorSearch";
 import {
+  BellIcon,
   CameraIcon,
   ChatIcon,
   CheckIcon,
@@ -65,11 +67,18 @@ import {
   filterAndRankPhotos,
   getPhotoAspectRatio,
   getPhotoImageUrl,
+  plateQueryKey,
   resolveCanonicalSelectValue,
   isVideoFolderName,
   splitSessionRoot,
   withActiveSelectOption,
 } from "@/lib/drive";
+import { attachPlateMatches, BROWSER_PHOTO_COLUMNS } from "@/lib/plate-privacy";
+import { fetchPlateMatches } from "@/lib/plate-search-client";
+import { photoIdFromSearch } from "@/lib/photo-share";
+import { todayWib } from "@/lib/alerts";
+import { findLocalAlert } from "@/lib/alerts-client";
+import { locationSlug } from "@/lib/locations";
 import { supabase } from "@/lib/supabase";
 import type {
   DriveItem,
@@ -204,8 +213,15 @@ export default function SessionDetailClient({
     Boolean(supabase),
   );
 
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [searchMode, setSearchMode] = useState<MotorSearchMode>("scan");
+  // Kotak "Cari motor saya" langsung terbuka saat sesi dibuka; bisa disembunyikan.
+  const [isSearchOpen, setIsSearchOpen] = useState(true);
+  // Bilah cari di atas layar (muncul setelah kotak cari tergulir ke atas) dan isiannya.
+  const [pastSearch, setPastSearch] = useState(false);
+  const [topSearchOpen, setTopSearchOpen] = useState(false);
+  const searchEndRef = useRef<HTMLDivElement | null>(null);
+  const pageEndRef = useRef<HTMLDivElement | null>(null);
+  const resultsTopRef = useRef<HTMLDivElement | null>(null);
+  const [searchMode, setSearchMode] = useState<MotorSearchMode>("manual");
   // Daftar jam (subfolder) di akar tab Foto / Video, untuk pemilih jam saat sudah di dalam satu jam.
   const [hourFolders, setHourFolders] = useState<DriveItem[]>([]);
   const [hourPickerOpen, setHourPickerOpen] = useState(false);
@@ -230,6 +246,9 @@ export default function SessionDetailClient({
     Boolean(initialRootFolderId),
   );
   const [selectedPhoto, setSelectedPhoto] = useState<DriveItem | null>(null);
+  const [shareTarget, setShareTarget] = useState<DriveItem | null>(null);
+  const [reportTarget, setReportTarget] = useState<DriveItem | null>(null);
+  const [alertOpen, setAlertOpen] = useState(false);
   const [multiSelectMode, setMultiSelectMode] = useState<boolean>(false);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [whatsappSending, setWhatsappSending] = useState<boolean>(false);
@@ -341,9 +360,7 @@ export default function SessionDetailClient({
         for (let from = 0; ; from += pageSize) {
           const { data, error } = await client!
             .from("photos")
-            .select(
-              "id,session_id,drive_file_id,file_name,exif_time,plate_number,bike_model,bike_color,jacket_color",
-            )
+            .select(BROWSER_PHOTO_COLUMNS)
             .eq("session_id", session.id)
             .range(from, from + pageSize - 1)
             .order("id", { ascending: true });
@@ -372,9 +389,66 @@ export default function SessionDetailClient({
     };
   }, [session.id]);
 
+  // Plat dicocokkan di server: browser tidak menerima teks plat, hanya foto yang cocok.
+  const activePlateKey = plateQueryKey(
+    isScanMode && scanResult ? scanResult.plate_number || "" : appliedFilters.plateNumber,
+  );
+  const [plateState, setPlateState] = useState<{
+    key: string;
+    rows: PhotoMetadata[];
+    error: string | null;
+  }>({ key: "", rows: [], error: null });
+  const [plateRetry, setPlateRetry] = useState(0);
+
+  useEffect(() => {
+    if (!activePlateKey) return;
+    const controller = new AbortController();
+    // Plat diketik huruf demi huruf: tunggu sebentar sebelum bertanya ke server.
+    const timer = window.setTimeout(() => {
+      fetchPlateMatches(activePlateKey, { sessionIds: [session.id] }, controller.signal)
+        .then((rows) => setPlateState({ key: activePlateKey, rows, error: null }))
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setPlateState({
+            key: activePlateKey,
+            rows: [],
+            error:
+              error instanceof Error
+                ? error.message
+                : "Pencarian plat sedang bermasalah. Coba lagi sebentar.",
+          });
+        });
+    }, 350);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [activePlateKey, session.id, plateRetry]);
+
+  const plateStatus: "idle" | "loading" | "ready" | "error" = !activePlateKey
+    ? "idle"
+    : plateState.key !== activePlateKey
+      ? "loading"
+      : plateState.error
+        ? "error"
+        : "ready";
+
+  function retryPlateSearch() {
+    setPlateState({ key: "", rows: [], error: null });
+    setPlateRetry((count) => count + 1);
+  }
+
+  const searchMetadata = useMemo(
+    () =>
+      activePlateKey && plateStatus === "ready"
+        ? attachPlateMatches(photoMetadata, plateState.rows, activePlateKey)
+        : photoMetadata,
+    [photoMetadata, activePlateKey, plateStatus, plateState.rows],
+  );
+
   const metadataByDriveId = useMemo(
-    () => new Map(photoMetadata.map((photo) => [photo.drive_file_id, photo])),
-    [photoMetadata],
+    () => new Map(searchMetadata.map((photo) => [photo.drive_file_id, photo])),
+    [searchMetadata],
   );
 
   const uniqueFilterOptions = useMemo(() => {
@@ -402,7 +476,7 @@ export default function SessionDetailClient({
     if (!isScanMode || !scanResult) return [];
     return rankPhotosByScan(
       drivePhotos,
-      photoMetadata,
+      searchMetadata,
       scanResult,
       {
         exifTimeFrom: appliedFilters.exifTimeFrom,
@@ -414,7 +488,7 @@ export default function SessionDetailClient({
     isScanMode,
     scanResult,
     drivePhotos,
-    photoMetadata,
+    searchMetadata,
     appliedFilters.exifTimeFrom,
     appliedFilters.exifTimeTo,
     metadataByDriveId,
@@ -435,7 +509,7 @@ export default function SessionDetailClient({
     if (activeFilterCount === 0) return drivePhotos;
     return filterAndRankPhotos(
       drivePhotos,
-      photoMetadata,
+      searchMetadata,
       appliedFilters,
       metadataByDriveId,
     );
@@ -444,7 +518,7 @@ export default function SessionDetailClient({
     scanResult,
     scanRankedEntries,
     drivePhotos,
-    photoMetadata,
+    searchMetadata,
     metadataByDriveId,
     appliedFilters,
     activeFilterCount,
@@ -459,6 +533,116 @@ export default function SessionDetailClient({
     if (!selectedPhoto) return null;
     return metadataByDriveId.get(selectedPhoto.id) ?? null;
   }, [selectedPhoto, metadataByDriveId]);
+
+  // Menutup pratinjau juga menghapus ?foto= dari alamat, supaya foto tidak terbuka lagi saat dimuat ulang.
+  const closePreview = useCallback(() => {
+    setSelectedPhoto(null);
+    if (typeof window !== "undefined" && photoIdFromSearch(window.location.search)) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("foto");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
+
+  // Tautan "Tandai teman" (/session/12?foto=<id>): langsung buka foto itu.
+  useEffect(() => {
+    const photoId = photoIdFromSearch(window.location.search);
+    if (!photoId) return;
+    let cancelled = false;
+    fetch(`/api/drive-files?fileId=${encodeURIComponent(photoId)}`)
+      .then(async (response) => {
+        const json = (await response.json().catch(() => ({}))) as { file?: DriveItem; error?: string };
+        if (cancelled) return;
+        if (response.ok && json.file) {
+          setSelectedPhoto(json.file);
+        } else {
+          setDownloadAlert({ type: "error", message: json.error || "Foto dari tautan ini tidak ditemukan." });
+          scheduleClearDownloadAlert(5000);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDownloadAlert({ type: "error", message: "Foto dari tautan ini belum bisa dibuka. Cek koneksi internet." });
+        scheduleClearDownloadAlert(5000);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scheduleClearDownloadAlert]);
+
+  // Notifikasi "Kabari saya" diketuk (/session/12?kabar=<id>): isi pencarian dengan ciri motor
+  // yang didaftarkan di perangkat ini. Dijalankan setelah halaman siap.
+  useEffect(() => {
+    const alertId = new URLSearchParams(window.location.search).get("kabar");
+    if (!alertId) return;
+    const timer = window.setTimeout(() => {
+      const saved = findLocalAlert(alertId);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("kabar");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      if (!saved) return;
+      const filters: PhotoFilters = {
+        ...EMPTY_FILTERS,
+        plateNumber: saved.plate || "",
+        bikeModel: saved.bikeModel || "",
+        bikeColor: saved.bikeColor || "",
+        jacketColor: saved.jacketColor || "",
+      };
+      if (!Object.values(filters).some((value) => value.trim())) return;
+      setSearchMode("manual");
+      setIsScanMode(false);
+      setScanResult(null);
+      setDraftFilters(filters);
+      setAppliedFilters(filters);
+      setIsSearchOpen(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Bilah cari di atas layar muncul setelah bagian cari tergulir di balik bilah judul (64px).
+  // Dicek dari posisi penanda setiap kali halaman digulir (sekali per frame), jadi tidak
+  // terlewat walaupun guliran melompat jauh.
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const node = searchEndRef.current;
+      if (!node) return;
+      // Sudah sampai bagian bawah halaman (teks sesi & footer): bilah cari tidak perlu lagi.
+      const endTop = pageEndRef.current?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
+      const past = node.getBoundingClientRect().top < 64 && endTop > 160;
+      setPastSearch(past);
+      if (!past) setTopSearchOpen(false);
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // Isian di bilah atas terbuka: halaman di belakangnya tidak ikut tergulir, Escape menutup.
+  // Yang dikunci <html>, bukan <body>: mengunci body membuat bilah judul HP (sticky) lepas.
+  useEffect(() => {
+    if (!topSearchOpen) return;
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTopSearchOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      root.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [topSearchOpen]);
 
   const goToPreviousPhoto = useCallback(() => {
     if (selectedPhotoIndex <= 0) return;
@@ -480,7 +664,7 @@ export default function SessionDetailClient({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setSelectedPhoto(null);
+        closePreview();
       } else if (event.key === "ArrowLeft") {
         goToPreviousPhoto();
       } else if (event.key === "ArrowRight") {
@@ -490,7 +674,7 @@ export default function SessionDetailClient({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedPhoto, goToPreviousPhoto, goToNextPhoto]);
+  }, [selectedPhoto, goToPreviousPhoto, goToNextPhoto, closePreview]);
 
   function handleScanComplete(result: ScannedVehicleJson) {
     setSelectedPhotoIds([]);
@@ -530,7 +714,6 @@ export default function SessionDetailClient({
     setSelectedPhotoIds([]);
     setIsScanMode(false);
     setAppliedFilters({ ...draftFilters });
-    setIsSearchOpen(false);
     trackEvent("cari_foto", {
       plat: Boolean(draftFilters.plateNumber),
       model: Boolean(draftFilters.bikeModel),
@@ -1045,6 +1228,173 @@ export default function SessionDetailClient({
     </PickerField>
   );
 
+  function scrollToResults() {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() =>
+      resultsTopRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }),
+    );
+  }
+
+  // Cari dari bilah atas: tutup isian supaya hasilnya terlihat; bilahnya tetap ada.
+  function submitTopSearch(e?: React.FormEvent) {
+    handleApplySearch(e);
+    setTopSearchOpen(false);
+    scrollToResults();
+  }
+
+  function completeTopScan(result: ScannedVehicleJson) {
+    handleScanComplete(result);
+    setTopSearchOpen(false);
+    scrollToResults();
+  }
+
+  /** Ubah ciri motor: di bilah atas kalau kotak cari sudah tergulir, kalau tidak di kotak cari. */
+  function openSearchEditor() {
+    if (pastSearch) {
+      setTopSearchOpen(true);
+      return;
+    }
+    setIsSearchOpen(true);
+  }
+
+  /** Isi pencarian (tab + isian). Dipakai di kotak cari dan di bilah atas, dengan id berbeda. */
+  function renderSearchBody(prefix: string, fromTop: boolean) {
+    return (
+      <>
+          <div className="mt-2">
+            <MotorSearchTabs idPrefix={`${prefix}-motor`} mode={searchMode} onChange={setSearchMode} />
+          </div>
+          <div id={`${prefix}-motor-panel`} role="tabpanel" className="pt-5">
+            {searchMode === "scan" ? (
+              <VehicleScanPanel
+                idPrefix={`${prefix}-scan`}
+                scanResult={scanResult}
+                matchedCount={displayedPhotos.length}
+                onScanComplete={fromTop ? completeTopScan : handleScanComplete}
+                onClearScan={handleClearScan}
+              />
+            ) : (
+              <form onSubmit={fromTop ? submitTopSearch : handleApplySearch} className="space-y-5">
+                <div>
+                  <h3 className="text-[1.6rem] font-extrabold leading-tight tracking-tight text-ink">
+                    Ciri motor kamu
+                  </h3>
+                  <p className="mt-1 text-base text-muted">
+                    Isi yang kamu ingat saja. Dicari di sesi ini saja.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor={`${prefix}-plat`} className="block text-[15px] font-bold text-ink">
+                      Plat nomor
+                    </label>
+                    <input
+                      id={`${prefix}-plat`}
+                      value={draftFilters.plateNumber}
+                      onChange={(event) => {
+                        const plateNumber = event.target.value;
+                        setIsScanMode(false);
+                        setDraftFilters((prev) => ({ ...prev, plateNumber }));
+                        setAppliedFilters((prev) => ({ ...prev, plateNumber }));
+                        setSelectedPhotoIds([]);
+                      }}
+                      placeholder="Misalnya D 5421 atau 437"
+                      autoCapitalize="characters"
+                      className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink placeholder:font-medium placeholder:text-muted"
+                    />
+                  </div>
+                  {(
+                    [
+                      ["bikeModel", "Model motor", "Semua model", uniqueFilterOptions.bikeModels],
+                      ["bikeColor", "Warna motor", "Semua warna", uniqueFilterOptions.bikeColors],
+                      ["jacketColor", "Warna jaket", "Semua warna", uniqueFilterOptions.jacketColors],
+                    ] as const
+                  ).map(([key, label, emptyLabel, options]) => {
+                    const swatch = key === "bikeModel" ? null : colorSwatch(draftFilters[key]);
+                    return (
+                      <div key={key}>
+                        <label htmlFor={`${prefix}-${key}`} className="block text-[15px] font-bold text-ink">
+                          {label}
+                        </label>
+                        <div className="relative mt-1.5">
+                          {swatch && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute left-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md border border-field"
+                              style={{ backgroundColor: swatch }}
+                            />
+                          )}
+                          <select
+                            id={`${prefix}-${key}`}
+                            value={draftFilters[key]}
+                            onChange={(event) =>
+                              setDraftFilters((prev) => ({ ...prev, [key]: event.target.value }))
+                            }
+                            className={`${FIELD_SELECT} ${swatch ? "pl-12" : ""}`}
+                          >
+                            <option value="">{emptyLabel}</option>
+                            {withActiveSelectOption(options, draftFilters[key]).map((value) => (
+                              <option key={value} value={value}>
+                                {value}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDownIcon className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div>
+                    <label htmlFor={`${prefix}-jam-dari`} className="block text-[15px] font-bold text-ink">
+                      Jam foto dari
+                    </label>
+                    <input
+                      id={`${prefix}-jam-dari`}
+                      type="time"
+                      value={draftFilters.exifTimeFrom}
+                      onChange={(event) =>
+                        setDraftFilters((prev) => ({ ...prev, exifTimeFrom: event.target.value }))
+                      }
+                      className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${prefix}-jam-sampai`} className="block text-[15px] font-bold text-ink">
+                      Sampai jam
+                    </label>
+                    <input
+                      id={`${prefix}-jam-sampai`}
+                      type="time"
+                      value={draftFilters.exifTimeTo}
+                      onChange={(event) =>
+                        setDraftFilters((prev) => ({ ...prev, exifTimeTo: event.target.value }))
+                      }
+                      className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="submit"
+                    className="flex min-h-14 flex-1 items-center justify-center rounded-[10px] bg-accent px-5 text-lg font-bold text-ink transition-colors hover:bg-accent-strong"
+                  >
+                    Cari foto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="min-h-12 rounded-[10px] px-4 text-base font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
+                  >
+                    Kosongkan isian
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+      </>
+    );
+  }
+
   const searchPanel = hasSearchData && isSearchOpen && (
     <MotorSearchCard className="ui-rise mt-6">
       <div className="mb-4 flex items-center justify-between gap-3">
@@ -1052,7 +1402,7 @@ export default function SessionDetailClient({
         <button
           type="button"
           onClick={() => setIsSearchOpen(false)}
-          aria-label="Tutup pencarian motor"
+          aria-label="Sembunyikan pencarian motor"
           className="flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-paper"
         >
           <CloseIcon className="h-6 w-6" />
@@ -1064,135 +1414,16 @@ export default function SessionDetailClient({
           .filter(Boolean)
           .join(" · ")}
       />
-      <div className="mt-2">
-        <MotorSearchTabs idPrefix="sesi-motor" mode={searchMode} onChange={setSearchMode} />
-      </div>
-      <div id="sesi-motor-panel" role="tabpanel" className="pt-5">
-        {searchMode === "scan" ? (
-          <VehicleScanPanel
-            idPrefix="sesi-scan"
-            scanResult={scanResult}
-            matchedCount={displayedPhotos.length}
-            onScanComplete={handleScanComplete}
-            onClearScan={handleClearScan}
-          />
-        ) : (
-          <form onSubmit={handleApplySearch} className="space-y-5">
-            <div>
-              <h3 className="text-[1.6rem] font-extrabold leading-tight tracking-tight text-ink">
-                Ciri motor kamu
-              </h3>
-              <p className="mt-1 text-base text-muted">
-                Isi yang kamu ingat saja. Dicari di sesi ini saja.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="sesi-plat" className="block text-[15px] font-bold text-ink">
-                  Plat nomor
-                </label>
-                <input
-                  id="sesi-plat"
-                  value={draftFilters.plateNumber}
-                  onChange={(event) => {
-                    const plateNumber = event.target.value;
-                    setIsScanMode(false);
-                    setDraftFilters((prev) => ({ ...prev, plateNumber }));
-                    setAppliedFilters((prev) => ({ ...prev, plateNumber }));
-                    setSelectedPhotoIds([]);
-                  }}
-                  placeholder="Misalnya D 5421 atau 437"
-                  autoCapitalize="characters"
-                  className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink placeholder:font-medium placeholder:text-muted"
-                />
-              </div>
-              {(
-                [
-                  ["bikeModel", "Model motor", "Semua model", uniqueFilterOptions.bikeModels],
-                  ["bikeColor", "Warna motor", "Semua warna", uniqueFilterOptions.bikeColors],
-                  ["jacketColor", "Warna jaket", "Semua warna", uniqueFilterOptions.jacketColors],
-                ] as const
-              ).map(([key, label, emptyLabel, options]) => {
-                const swatch = key === "bikeModel" ? null : colorSwatch(draftFilters[key]);
-                return (
-                  <div key={key}>
-                    <label htmlFor={`sesi-${key}`} className="block text-[15px] font-bold text-ink">
-                      {label}
-                    </label>
-                    <div className="relative mt-1.5">
-                      {swatch && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-3 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md border border-field"
-                          style={{ backgroundColor: swatch }}
-                        />
-                      )}
-                      <select
-                        id={`sesi-${key}`}
-                        value={draftFilters[key]}
-                        onChange={(event) =>
-                          setDraftFilters((prev) => ({ ...prev, [key]: event.target.value }))
-                        }
-                        className={`${FIELD_SELECT} ${swatch ? "pl-12" : ""}`}
-                      >
-                        <option value="">{emptyLabel}</option>
-                        {withActiveSelectOption(options, draftFilters[key]).map((value) => (
-                          <option key={value} value={value}>
-                            {value}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDownIcon className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-ink" />
-                    </div>
-                  </div>
-                );
-              })}
-              <div>
-                <label htmlFor="sesi-jam-dari" className="block text-[15px] font-bold text-ink">
-                  Jam foto dari
-                </label>
-                <input
-                  id="sesi-jam-dari"
-                  type="time"
-                  value={draftFilters.exifTimeFrom}
-                  onChange={(event) =>
-                    setDraftFilters((prev) => ({ ...prev, exifTimeFrom: event.target.value }))
-                  }
-                  className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink"
-                />
-              </div>
-              <div>
-                <label htmlFor="sesi-jam-sampai" className="block text-[15px] font-bold text-ink">
-                  Sampai jam
-                </label>
-                <input
-                  id="sesi-jam-sampai"
-                  type="time"
-                  value={draftFilters.exifTimeTo}
-                  onChange={(event) =>
-                    setDraftFilters((prev) => ({ ...prev, exifTimeTo: event.target.value }))
-                  }
-                  className="mt-1.5 min-h-12 w-full rounded-[10px] border-[1.5px] border-ink/80 bg-white px-3.5 text-base font-semibold text-ink"
-                />
-              </div>
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <button
-                type="submit"
-                className="flex min-h-14 flex-1 items-center justify-center rounded-[10px] bg-accent px-5 text-lg font-bold text-ink transition-colors hover:bg-accent-strong"
-              >
-                Cari foto
-              </button>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="min-h-12 rounded-[10px] px-4 text-base font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
-              >
-                Kosongkan isian
-              </button>
-            </div>
-          </form>
-        )}
+      {renderSearchBody("sesi", false)}
+      <div className="mt-5 border-t border-line pt-4">
+        <button
+          type="button"
+          onClick={() => setAlertOpen(true)}
+          className="flex min-h-11 items-center gap-2 rounded-md text-[15px] font-bold text-ink underline decoration-2 underline-offset-4 hover:text-ink-3"
+        >
+          <BellIcon className="h-5 w-5" />
+          Belum ketemu? Kabari saya kalau ada foto baru
+        </button>
       </div>
     </MotorSearchCard>
   );
@@ -1225,21 +1456,91 @@ export default function SessionDetailClient({
         </div>
       </div>
 
+      {/* Bilah cari di atas layar: tidak perlu menggulir ke atas lagi untuk mengubah pencarian. */}
+      {hasSearchData && pastSearch && (
+        <div className={`fixed inset-x-0 top-14 md:top-0 ${topSearchOpen ? "z-[46]" : "z-30"}`}>
+          {topSearchOpen && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Tutup isian pencarian"
+              onClick={() => setTopSearchOpen(false)}
+              className="fixed inset-0 cursor-default bg-ink/40"
+            />
+          )}
+          <div className="relative border-b border-line bg-white/95 shadow-[0_6px_20px_rgba(8,30,54,0.08)] backdrop-blur-md">
+            <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-2 px-4 sm:px-[5%]">
+              <ScanIcon className="h-6 w-6 shrink-0 text-ink" />
+              <p className="min-w-0 flex-1 truncate text-[15px] text-ink">
+                {isFilteringOrScanning ? (
+                  <>
+                    <span className="font-extrabold">{criteriaSummary || "Hasil pencarian"}</span>
+                    <span className="text-muted">
+                      {plateStatus === "loading" ? " · mencocokkan…" : ` · ${displayedPhotos.length} foto`}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-bold">Cari motor saya</span>
+                )}
+              </p>
+              {isFilteringOrScanning && !topSearchOpen && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="min-h-11 shrink-0 rounded-md px-2 text-[15px] font-bold text-muted underline decoration-2 underline-offset-4 hover:text-ink"
+                >
+                  Hapus
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={topSearchOpen}
+                aria-controls="atas-cari"
+                onClick={() => setTopSearchOpen((open) => !open)}
+                className="min-h-11 shrink-0 rounded-[10px] bg-accent px-4 text-base font-bold text-ink transition-colors hover:bg-accent-strong"
+              >
+                {topSearchOpen ? "Tutup" : isFilteringOrScanning ? "Ubah" : "Cari"}
+              </button>
+            </div>
+          </div>
+          {topSearchOpen && (
+            <div
+              id="atas-cari"
+              className="relative max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain border-b border-line bg-white shadow-[0_18px_40px_rgba(8,30,54,0.18)] md:max-h-[calc(100dvh-3.5rem)]"
+            >
+              <div className="mx-auto w-full max-w-3xl px-4 pb-24 pt-2 sm:px-6 md:pb-8">{renderSearchBody("atas", true)}</div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-[5%]">
         <div className="flex items-start justify-between gap-4 pt-5 md:pt-8">
           <div className="min-w-0 flex-1">{header}</div>
           <div className="hidden shrink-0 pt-10 md:block">{selectToggleButton}</div>
         </div>
 
-        {hasSearchData && (
+        {hasSearchData && !isSearchOpen && (
           <button
             type="button"
-            onClick={() => setIsSearchOpen((prev) => !prev)}
-            aria-expanded={isSearchOpen}
+            onClick={() => setIsSearchOpen(true)}
+            aria-expanded={false}
             className="mt-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-[10px] border-[1.5px] border-ink bg-white px-6 text-lg font-bold text-ink transition-colors hover:bg-ink hover:text-white md:w-auto"
           >
             <ScanIcon className="h-7 w-7" />
             Cari motor saya
+          </button>
+        )}
+
+        {/* Sesi tanpa tanda AI: tetap bisa minta dikabari foto baru di spot ini. */}
+        {!hasSearchData && !isLoadingMetadata && !inVideoTab && (
+          <button
+            type="button"
+            onClick={() => setAlertOpen(true)}
+            className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-ink bg-white px-5 text-base font-bold text-ink transition-colors hover:bg-paper md:w-auto"
+          >
+            <BellIcon className="h-5 w-5" />
+            Kabari saya kalau ada foto baru di {session.location}
           </button>
         )}
 
@@ -1256,7 +1557,9 @@ export default function SessionDetailClient({
               <span className="font-extrabold">Hasil pencarian</span>
               {criteriaSummary ? ` · ${criteriaSummary}` : ""}
               <span className="block text-sm text-muted sm:inline">
-                {isScanMode && scanResult
+                {plateStatus === "loading"
+                  ? " · mencocokkan plat nomor…"
+                  : isScanMode && scanResult
                   ? ` · ${displayedPhotos.length} foto cocok, paling mirip di atas`
                   : drivePhotos.length > 0
                     ? ` · ${displayedPhotos.length} dari ${drivePhotos.length} foto di jam ini`
@@ -1266,7 +1569,7 @@ export default function SessionDetailClient({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setIsSearchOpen(true)}
+                onClick={openSearchEditor}
                 className="min-h-11 rounded-md px-2 text-[15px] font-bold text-ink underline decoration-2 underline-offset-4"
               >
                 Ubah ciri motor
@@ -1281,6 +1584,9 @@ export default function SessionDetailClient({
             </div>
           </div>
         )}
+
+        {/* Penanda akhir bagian cari: setelah tergulir ke atas, bilah cari muncul di atas layar. */}
+        <div ref={searchEndRef} aria-hidden="true" className="h-px" />
 
         {downloadProgress.total > 0 && (
           <div className="mt-6 rounded-2xl border border-line bg-white p-4" role="status">
@@ -1313,6 +1619,7 @@ export default function SessionDetailClient({
         )}
 
         {/* Tab Foto / Video + pemilih jam */}
+        <div ref={resultsTopRef} className="scroll-mt-32 md:scroll-mt-20" />
         <div className="mt-6 flex flex-wrap items-end justify-between gap-x-4 gap-y-3 border-b border-line">
           {showMediaTabs ? (
             <div role="tablist" aria-label="Jenis media" className="flex gap-2 sm:gap-6">
@@ -1469,11 +1776,6 @@ export default function SessionDetailClient({
               </section>
             )}
 
-            {/* Banner iklan di bawah daftar jam; tersembunyi selama belum ada iklan */}
-            {visibleFolders.length > 0 && (
-              <AdBanner client={ADSENSE_CLIENT} slot={ADSENSE_SLOT_SESSION_PAGE} className="mt-6" />
-            )}
-
             {driveVideos.length > 0 && (
               <div className="mt-6">
                 <SessionVideoGrid
@@ -1496,19 +1798,46 @@ export default function SessionDetailClient({
                   {hourList.length > 1 ? "Pilih jam lain." : "Fotografer belum mengunggah foto ke folder ini."}
                 </p>
               </div>
+            ) : isFilteringOrScanning && plateStatus === "loading" ? (
+              <div role="status" className="flex flex-col items-center gap-3 py-16 text-center">
+                <span className="h-9 w-9 animate-spin rounded-full border-[3px] border-ink border-t-transparent" />
+                <p className="text-lg font-bold text-ink">Mencocokkan plat nomor…</p>
+              </div>
+            ) : isFilteringOrScanning && plateStatus === "error" ? (
+              <div role="alert" className="py-16 text-center">
+                <p className="text-xl font-extrabold text-ink">Pencarian plat belum berhasil</p>
+                <p className="mt-1 text-[15px] text-muted">{plateState.error}</p>
+                <button
+                  type="button"
+                  onClick={retryPlateSearch}
+                  className="mt-5 inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
+                >
+                  Coba lagi
+                </button>
+              </div>
             ) : isFilteringOrScanning && displayedPhotos.length === 0 && driveVideos.length === 0 ? (
               <div className="py-16 text-center">
                 <p className="text-xl font-extrabold text-ink">Belum ada foto yang cocok</p>
                 <p className="mt-1 text-[15px] text-muted">
                   Coba kurangi ciri motornya atau pakai foto yang lebih jelas.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setIsSearchOpen(true)}
-                  className="mt-5 inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
-                >
-                  Ubah ciri motor
-                </button>
+                <div className="mt-5 flex flex-col items-center gap-2 sm:flex-row sm:justify-center">
+                  <button
+                    type="button"
+                    onClick={openSearchEditor}
+                    className="inline-flex min-h-12 items-center justify-center rounded-[10px] bg-accent px-6 text-base font-bold text-ink hover:bg-accent-strong"
+                  >
+                    Ubah ciri motor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertOpen(true)}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-ink bg-white px-6 text-base font-bold text-ink hover:bg-paper"
+                  >
+                    <BellIcon className="h-5 w-5" />
+                    Kabari saya kalau ada foto baru
+                  </button>
+                </div>
               </div>
             ) : displayedPhotos.length > 0 ? (
               <ul
@@ -1520,10 +1849,8 @@ export default function SessionDetailClient({
                   const scanMatchPercent = isScanMode
                     ? scanMatchPercentById.get(photo.id)
                     : undefined;
-                  const matchedPlate =
-                    appliedFilters.plateNumber.trim() || isScanMode
-                      ? metadataByDriveId.get(photo.id)?.plate_number
-                      : null;
+                  const plateMatched =
+                    plateStatus === "ready" && Boolean(metadataByDriveId.get(photo.id)?.plate_match);
                   const ratio = measuredRatios[photo.id] ?? getPhotoAspectRatio(photo);
                   const actionLabel = multiSelectMode
                     ? isSelected
@@ -1618,9 +1945,9 @@ export default function SessionDetailClient({
                           {scanMatchPercent}%
                         </span>
                       )}
-                      {matchedPlate && (
+                      {plateMatched && (
                         <span className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md bg-ink/85 px-2 py-0.5 text-sm font-bold text-white [@media(hover:hover)]:group-hover:opacity-0">
-                          {matchedPlate}
+                          Plat cocok
                         </span>
                       )}
                     </li>
@@ -1707,9 +2034,12 @@ export default function SessionDetailClient({
               ? { index: selectedPhotoIndex, total: displayedPhotos.length }
               : undefined
           }
-          onPrev={goToPreviousPhoto}
-          onNext={goToNextPhoto}
-          onClose={() => setSelectedPhoto(null)}
+          // Foto dari tautan "Tandai teman" belum tentu ada di daftar yang tampil: tanpa panah.
+          onPrev={selectedPhotoIndex >= 0 ? goToPreviousPhoto : undefined}
+          onNext={selectedPhotoIndex >= 0 ? goToNextPhoto : undefined}
+          onClose={closePreview}
+          onShare={() => setShareTarget(selectedPhoto)}
+          onReport={() => setReportTarget(selectedPhoto)}
           title={ownerLabel}
           subtitle={[session.location, sessionDateShort].filter(Boolean).join(" · ")}
           selection={{
@@ -1731,7 +2061,9 @@ export default function SessionDetailClient({
               ? undefined
               : selectedPhotoMetadata
                 ? [
-                    { label: "Plat nomor", value: selectedPhotoMetadata.plate_number || "Belum terbaca" },
+                    ...(plateStatus === "ready" && selectedPhotoMetadata.plate_match
+                      ? [{ label: "Plat nomor", value: "Cocok dengan pencarianmu" }]
+                      : []),
                     { label: "Model motor", value: selectedPhotoMetadata.bike_model || "-" },
                     { label: "Warna motor", value: selectedPhotoMetadata.bike_color || "-" },
                     { label: "Warna jaket", value: selectedPhotoMetadata.jacket_color || "-" },
@@ -1805,6 +2137,42 @@ export default function SessionDetailClient({
           }))
         }
       />
+
+      {/* Penanda akhir isi halaman sesi (sebelum teks sesi & footer). */}
+      <div ref={pageEndRef} aria-hidden="true" className="h-px" />
+
+      {shareTarget && (
+        <SharePhotoDialog
+          key={shareTarget.id}
+          sessionId={session.id}
+          driveFileId={shareTarget.id}
+          location={session.location}
+          onClose={() => setShareTarget(null)}
+        />
+      )}
+      {alertOpen && (
+        <AlertDialog
+          locationSlug={locationSlug(session.location)}
+          locationLabel={session.location}
+          date={session.session_date?.slice(0, 10) || todayWib()}
+          criteria={{
+            bikeModel: (isScanMode && scanResult ? scanResult.bike_model : appliedFilters.bikeModel) || null,
+            bikeColor: (isScanMode && scanResult ? scanResult.bike_color : appliedFilters.bikeColor) || null,
+            jacketColor: (isScanMode && scanResult ? scanResult.jacket_color : appliedFilters.jacketColor) || null,
+            plate: (isScanMode && scanResult ? scanResult.plate_number : appliedFilters.plateNumber) || null,
+          }}
+          onClose={() => setAlertOpen(false)}
+        />
+      )}
+      {reportTarget && (
+        <ReportPhotoDialog
+          key={reportTarget.id}
+          sessionId={session.id}
+          driveFileId={reportTarget.id}
+          fileName={reportTarget.name}
+          onClose={() => setReportTarget(null)}
+        />
+      )}
 
       <LiveChatWidget
         sessions={[session]}

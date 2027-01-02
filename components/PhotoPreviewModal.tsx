@@ -7,6 +7,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  FlagIcon,
+  TagFriendIcon,
 } from "@/components/ui/Icons";
 
 export interface PreviewAction {
@@ -37,6 +39,8 @@ export default function PhotoPreviewModal({
   secondaryActions = [],
   footerLink,
   note,
+  onShare,
+  onReport,
 }: {
   src: string;
   fallbackSrc: string;
@@ -54,6 +58,10 @@ export default function PhotoPreviewModal({
   secondaryActions?: PreviewAction[];
   footerLink?: { href: string; label: string };
   note?: string;
+  /** "Tandai teman": bagikan foto ini. */
+  onShare?: () => void;
+  /** "Laporkan foto ini": minta foto dihapus. */
+  onReport?: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const swipeStartXRef = useRef<number | null>(null);
@@ -231,6 +239,16 @@ export default function PhotoPreviewModal({
                   ))}
                 </div>
               )}
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={onShare}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-white/45 px-3 text-base font-bold hover:border-white hover:bg-white/5"
+                >
+                  <TagFriendIcon className="h-5 w-5" />
+                  Tandai teman
+                </button>
+              )}
               {footerLink && (
                 <Link
                   href={footerLink.href}
@@ -238,6 +256,16 @@ export default function PhotoPreviewModal({
                 >
                   {footerLink.label}
                 </Link>
+              )}
+              {onReport && (
+                <button
+                  type="button"
+                  onClick={onReport}
+                  className="mx-auto flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-[15px] font-semibold text-white/70 underline decoration-1 underline-offset-4 hover:text-white"
+                >
+                  <FlagIcon className="h-4 w-4" />
+                  Laporkan foto ini
+                </button>
               )}
             </div>
           </div>

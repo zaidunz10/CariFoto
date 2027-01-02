@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sanitizeDownloadFilename } from "@/lib/drive";
+import { isPhotoHidden } from "@/lib/hidden-photos";
 
 // Only images are passed through, and never SVG (the one image format that can carry a script).
 // Anything else in a public Drive (HTML, PDF, video, ...) is refused, so this route cannot serve
@@ -47,6 +48,9 @@ export async function GET(request: NextRequest) {
         { error: "ID foto tidak valid" },
         { status: 400 },
       );
+    }
+    if (await isPhotoHidden(fileId)) {
+      return NextResponse.json({ error: "Foto ini sudah tidak ditampilkan." }, { status: 404 });
     }
 
     const apiKey =

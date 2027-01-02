@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getHiddenPhotoIds } from "@/lib/hidden-photos";
 import { getSessionCover } from "@/lib/photographer-data";
 
 // Sampul kecil untuk baris daftar sesi & kartu fotografer: foto pertama bertag AI, atau
@@ -21,10 +22,14 @@ export async function GET(request: NextRequest) {
   // Sesi tanpa foto bertag AI mengambil sampul dari Drive: batasi beberapa sekaligus.
   const covers: Record<number, { coverFileId: string | null; photoCount: number }> = {};
   let index = 0;
+  const hiddenIds = await getHiddenPhotoIds();
   async function worker() {
     while (index < ids.length) {
       const id = ids[index++];
-      covers[id] = await getSessionCover(id);
+      const cover = await getSessionCover(id);
+      // Sampul yang disembunyikan admin tidak dipakai.
+      covers[id] =
+        cover.coverFileId && hiddenIds.has(cover.coverFileId) ? { ...cover, coverFileId: null } : cover;
     }
   }
   await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker));

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getHiddenPhotoIds } from "@/lib/hidden-photos";
 import type { DriveItem } from "@/lib/types";
 
 const FOLDER_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
@@ -29,10 +30,56 @@ function getReadableDriveError(status: number, rawMessage?: string): string {
   return "Gagal memuat isi folder Google Drive.";
 }
 
+/** Satu foto (untuk tautan "Tandai teman"): nama & ukuran dari Drive, kecuali yang disembunyikan. */
+async function getSingleFile(fileId: string, apiKey: string) {
+  if ((await getHiddenPhotoIds()).has(fileId)) {
+    return NextResponse.json({ error: "Foto ini sudah tidak ditampilkan." }, { status: 404 });
+  }
+  const fields = encodeURIComponent(
+    "id,name,mimeType,thumbnailLink,webViewLink,imageMediaMetadata(width,height,rotation,time)",
+  );
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${fields}&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`,
+    { cache: "no-store" },
+  );
+  const json = (await res.json().catch(() => ({}))) as DriveItem & { error?: { message?: string } };
+  if (!res.ok || !json.mimeType?.startsWith("image/")) {
+    return NextResponse.json(
+      { error: res.ok ? "Foto tidak ditemukan." : getReadableDriveError(res.status, json.error?.message) },
+      { status: res.ok ? 404 : res.status },
+    );
+  }
+  return NextResponse.json(
+    {
+      file: {
+        id: json.id,
+        name: json.name,
+        mimeType: json.mimeType,
+        thumbnailLink: json.thumbnailLink,
+        webViewLink: json.webViewLink,
+        imageMediaMetadata: json.imageMediaMetadata,
+      },
+    },
+    { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } },
+  );
+}
+
 export async function GET(request: NextRequest) {
   const folderId = request.nextUrl.searchParams.get("folderId");
+  const fileId = request.nextUrl.searchParams.get("fileId");
 
   try {
+    if (fileId) {
+      const key = process.env.GOOGLE_DRIVE_API_KEY || process.env.NEXT_PUBLIC_GOOGLE_DRIVE_API_KEY;
+      if (!FOLDER_ID_REGEX.test(fileId)) {
+        return NextResponse.json({ error: "ID foto tidak valid." }, { status: 400 });
+      }
+      if (!key) {
+        return NextResponse.json({ error: "Google Drive API key belum dikonfigurasi di server." }, { status: 500 });
+      }
+      return await getSingleFile(fileId, key);
+    }
+
 
     if (!folderId || !FOLDER_ID_REGEX.test(folderId)) {
       return NextResponse.json(
@@ -96,8 +143,10 @@ export async function GET(request: NextRequest) {
         }),
       );
 
+    // Foto yang disembunyikan admin (permintaan rider) tidak ikut ditampilkan.
+    const hiddenIds = await getHiddenPhotoIds();
     const photos = allFiles
-      .filter((item) => item.mimeType.startsWith("image/"))
+      .filter((item) => item.mimeType.startsWith("image/") && !hiddenIds.has(item.id))
       .sort((a, b) =>
         a.name.localeCompare(b.name, undefined, {
           numeric: true,

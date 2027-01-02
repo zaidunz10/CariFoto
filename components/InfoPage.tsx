@@ -2,11 +2,13 @@ import Link from "next/link";
 import BottomNav from "@/components/BottomNav";
 import SiteHeader from "@/components/SiteHeader";
 
-// Shared frame for the plain text pages (Tentang, Kontak, Syarat & Ketentuan).
+// Shared frame for the plain text pages (Tentang, Kontak, Syarat & Ketentuan, Kebijakan Privasi).
+// The links also appear in SiteFooter on every page.
 export const INFO_LINKS = [
   { href: "/tentang", label: "Tentang" },
   { href: "/kontak", label: "Kontak" },
   { href: "/syarat-ketentuan", label: "Syarat & Ketentuan" },
+  { href: "/privasi", label: "Kebijakan Privasi" },
 ] as const;
 
 export function InfoLinks({ className = "" }: { className?: string }) {
@@ -56,7 +58,6 @@ export default function InfoPage({
         <div className="mt-6 space-y-4 text-base leading-relaxed text-ink [&_a]:font-bold [&_a]:text-ink [&_a]:underline [&_a]:decoration-2 [&_a]:underline-offset-4 [&_h2]:mt-8 [&_h2]:text-xl [&_h2]:font-extrabold [&_h2]:text-ink [&_li]:ml-5 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ul]:list-disc [&_ul]:space-y-2">
           {children}
         </div>
-        <InfoLinks className="mt-10 border-t border-line pt-4 text-xs" />
       </article>
       </div>
       <BottomNav active="home" />
