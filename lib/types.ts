@@ -26,7 +26,7 @@ export interface PhotoMetadata {
   file_name?: string | null;
   exif_time?: string | null;
   created_at?: string | null;
-  /** Hanya ada di server. Browser tidak pernah menerima teks plat (lihat /api/plate-match). */
+  /** Di browser hanya terisi untuk foto yang cocok dengan plat yang diketik (dari /api/plate-match). */
   plate_number?: string | null;
   bike_model?: string | null;
   bike_color?: string | null;

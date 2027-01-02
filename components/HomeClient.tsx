@@ -1179,6 +1179,10 @@ export default function HomeClient({
           {criteriaSummary && !showCriteriaSummary && (
             <p className="mt-1 text-base text-muted">{criteriaSummary}</p>
           )}
+          {scanResult.plate_number &&
+            visibleScanResults.some((item) => item.metadata.plate_match && !item.metadata.plate_number) && (
+              <p className="mt-1 text-sm text-muted">Ketik plat lebih lengkap untuk melihat nomor platnya.</p>
+            )}
         </div>
         {!isLoadingMetadata && !effectiveMetadataError && globalScanResults.length > 0 && (
           <p className="text-[15px] font-semibold text-ink">
@@ -1378,7 +1382,7 @@ export default function HomeClient({
                         )}
                         {scanResult.plate_number && item.metadata.plate_match && (
                           <span className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md bg-ink/85 px-2 py-0.5 text-sm font-bold text-white [@media(hover:hover)]:group-hover:opacity-0">
-                            Plat cocok
+                            {item.metadata.plate_number || "Plat cocok"}
                           </span>
                         )}
                       </li>
@@ -1759,7 +1763,7 @@ export default function HomeClient({
           ]}
           details={[
             ...(scanResult?.plate_number && selectedScanPhoto.metadata.plate_match
-              ? [{ label: "Plat nomor", value: "Cocok dengan pencarianmu" }]
+              ? [{ label: "Plat nomor", value: selectedScanPhoto.metadata.plate_number || "Cocok dengan pencarianmu" }]
               : []),
             { label: "Model motor", value: selectedScanPhoto.metadata.bike_model || "-" },
             { label: "Warna motor", value: selectedScanPhoto.metadata.bike_color || "-" },

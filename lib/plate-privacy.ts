@@ -1,5 +1,6 @@
-// Teks plat nomor hanya dibaca server. Browser menerima hasil cocoknya saja (plate_match),
-// supaya tidak ada yang bisa mengunduh daftar plat + lokasi + jam dari database.
+// Kolom plat nomor hanya dibaca server. Browser menerima foto yang cocok dengan plat yang
+// diketik rider, beserta nomor platnya kalau pencariannya cukup spesifik (lihat
+// PLATE_TEXT_LIMIT), supaya daftar plat + lokasi + jam tidak bisa diambil sekaligus.
 // Fungsi murni: dipakai server (/api/plate-match, Kabari saya) dan browser.
 import { getPlateMatchDetails, plateQueryKey, sanitizePlateSearchInput } from "./drive";
 import type { PhotoMetadata } from "./types";
@@ -20,18 +21,31 @@ export function cleanPlateQuery(raw: unknown): string {
   return sanitizePlateSearchInput(trimmed.replace(/\//g, " ")).length > 0 ? trimmed : "";
 }
 
-/** Server: baris yang platnya cocok, tanpa teks plat, dengan hasil cocoknya. */
+/**
+ * Nomor plat ikut dikirim hanya kalau foto yang cocok paling banyak segini. Pencarian yang
+ * terlalu umum (mis. satu angka yang cocok ke ratusan foto) tetap menemukan fotonya, tapi
+ * tanpa nomor plat, supaya tidak bisa dipakai mengumpulkan plat semua rider.
+ */
+export const PLATE_TEXT_LIMIT = 200;
+
+/** Server: baris yang platnya cocok, dengan hasil cocoknya (dan nomor plat bila cukup spesifik). */
 export function matchPlateRows(rows: PhotoMetadata[], plate: string): PhotoMetadata[] {
   const key = plateQueryKey(plate);
-  const matched: PhotoMetadata[] = [];
+  const hits: Array<{ row: PhotoMetadata; match: NonNullable<PhotoMetadata["plate_match"]> }> = [];
   for (const row of rows) {
     const match = getPlateMatchDetails(row.plate_number, plate);
-    if (!match) continue;
-    const { plate_number: _plate, ...rest } = row;
-    void _plate;
-    matched.push({ ...rest, plate_match: match, plate_match_query: key });
+    if (match) hits.push({ row, match });
   }
-  return matched;
+  const withText = hits.length <= PLATE_TEXT_LIMIT;
+  return hits.map(({ row, match }) => {
+    const { plate_number: plateText, ...rest } = row;
+    return {
+      ...rest,
+      ...(withText && plateText ? { plate_number: plateText } : {}),
+      plate_match: match,
+      plate_match_query: key,
+    };
+  });
 }
 
 /**
@@ -44,11 +58,17 @@ export function attachPlateMatches(
   plate: string,
 ): PhotoMetadata[] {
   const key = plateQueryKey(plate);
-  const byId = new Map(matched.map((row) => [row.id, row.plate_match ?? null]));
+  const byId = new Map(matched.map((row) => [row.id, row]));
   return rows.map((row) => {
     const { plate_number: _plate, ...rest } = row;
     void _plate;
-    return { ...rest, plate_match: byId.get(row.id) ?? null, plate_match_query: key };
+    const hit = byId.get(row.id);
+    return {
+      ...rest,
+      ...(hit?.plate_number ? { plate_number: hit.plate_number } : {}),
+      plate_match: hit?.plate_match ?? null,
+      plate_match_query: key,
+    };
   });
 }
 

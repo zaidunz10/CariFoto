@@ -5,8 +5,9 @@ import { getServerSupabaseClient } from "@/lib/supabase-server";
 import type { PhotoMetadata } from "@/lib/types";
 import { buildPlateOnlyOrFilter } from "@/lib/vehicle-scan";
 
-// Pencarian plat nomor. Teks plat hanya dibaca di sini (kunci service role); browser menerima
-// foto yang cocok beserta nilai cocoknya, tanpa teks plat.
+// Pencarian plat nomor. Kolom plat hanya dibaca di sini (kunci service role); browser menerima
+// foto yang cocok dengan plat yang diketik, beserta nomor platnya kalau pencariannya cukup
+// spesifik (PLATE_TEXT_LIMIT di lib/plate-privacy.ts).
 
 const PAGE_SIZE = 1000;
 const MAX_GLOBAL_PAGES = 25;

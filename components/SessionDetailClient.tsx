@@ -1135,6 +1135,13 @@ export default function SessionDetailClient({
         jacket_color: appliedFilters.jacketColor || null,
       });
   const hasSelection = selectedPhotoIds.length > 0;
+  // Pencarian plat terlalu umum: fotonya tetap ketemu, tapi server tidak mengirim nomor platnya.
+  const plateTextHidden =
+    plateStatus === "ready" &&
+    displayedPhotos.some((photo) => {
+      const meta = metadataByDriveId.get(photo.id);
+      return Boolean(meta?.plate_match) && !meta?.plate_number;
+    });
   const selectionLabel =
     [
       selectedPhotos.length ? `${selectedPhotos.length} foto` : "",
@@ -1565,6 +1572,9 @@ export default function SessionDetailClient({
                     ? ` · ${displayedPhotos.length} dari ${drivePhotos.length} foto di jam ini`
                     : ` · ${displayedPhotos.length} foto di seluruh sesi ini`}
               </span>
+              {plateTextHidden && (
+                <span className="block text-sm text-muted">Ketik plat lebih lengkap untuk melihat nomor platnya.</span>
+              )}
             </p>
             <div className="flex items-center gap-1">
               <button
@@ -1849,8 +1859,8 @@ export default function SessionDetailClient({
                   const scanMatchPercent = isScanMode
                     ? scanMatchPercentById.get(photo.id)
                     : undefined;
-                  const plateMatched =
-                    plateStatus === "ready" && Boolean(metadataByDriveId.get(photo.id)?.plate_match);
+                  const plateMeta = plateStatus === "ready" ? metadataByDriveId.get(photo.id) : undefined;
+                  const plateLabel = plateMeta?.plate_match ? plateMeta.plate_number || "Plat cocok" : null;
                   const ratio = measuredRatios[photo.id] ?? getPhotoAspectRatio(photo);
                   const actionLabel = multiSelectMode
                     ? isSelected
@@ -1945,9 +1955,9 @@ export default function SessionDetailClient({
                           {scanMatchPercent}%
                         </span>
                       )}
-                      {plateMatched && (
+                      {plateLabel && (
                         <span className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md bg-ink/85 px-2 py-0.5 text-sm font-bold text-white [@media(hover:hover)]:group-hover:opacity-0">
-                          Plat cocok
+                          {plateLabel}
                         </span>
                       )}
                     </li>
@@ -2062,7 +2072,7 @@ export default function SessionDetailClient({
               : selectedPhotoMetadata
                 ? [
                     ...(plateStatus === "ready" && selectedPhotoMetadata.plate_match
-                      ? [{ label: "Plat nomor", value: "Cocok dengan pencarianmu" }]
+                      ? [{ label: "Plat nomor", value: selectedPhotoMetadata.plate_number || "Cocok dengan pencarianmu" }]
                       : []),
                     { label: "Model motor", value: selectedPhotoMetadata.bike_model || "-" },
                     { label: "Warna motor", value: selectedPhotoMetadata.bike_color || "-" },
